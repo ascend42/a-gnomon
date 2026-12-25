@@ -135,6 +135,9 @@ components:
       (from the M1.5 SessionPolicy + session-denies registry; T-008 git
       denies: .git pointer file, config.worktree, modules/**/{hooks,config,
       info}; launchers open/osascript/lsregister/launchctl by realpath),
+      #app-link platform half (TD-2026-12-25-833; profile v18): appSocketDenySbpl(policy)
+      renders one deny on EVERY session profile, always: no connect to the
+      Gnomon home's app.sock, the socket paired Mac apps use,
       #messaging-closure platform half (linked sessions phase 0,
       T-2026-12-15-002, G-MSG-03; profile v17): messagingSocketDenySbpl()
       renders three lines on EVERY session profile (un-guarded, guarded and

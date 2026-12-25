@@ -74,8 +74,11 @@
 import { VOICE_LIABILITY_ACK_HASH, VOICE_LIABILITY_ACK_TEXT } from '@a-company/gnomon-contracts';
 import { generateKeyPairSync } from 'node:crypto';
 import { ApprovalBroker, type ApprovalsKey } from '../broker/broker.js';
-import type { HelperPush, HelperTransport } from '../identity/helper.js';
-import { versionAtLeast } from '../identity/helper.js';
+import type { HelperPush, HelperTransport, PinnedHelper } from '../identity/helper.js';
+import { HELPER_OP_MIN, HELPER_TEAM, versionAtLeast } from '../identity/helper.js';
+import { AppCheck } from '../identity/app-identity.js';
+import { appServerIdentity } from '../apps/server-identity.js';
+import { GNOMON_VERSION } from '../../version.js';
 import { VoiceArmCustody } from '../broker/arm-custody.js';
 import { readRegistry } from '../identity/registry.js';
 import { ApiTokenBilling } from '../broker/api-token.js';
@@ -85,7 +88,7 @@ import { StrictnessBook, StrictnessControl, strictnessSourceOf } from '../broker
 import { StandingGrantBook, StandingGrants, standingSourceOf } from '../broker/standing-grant.js';
 import { repoKeyOf } from '../supervisor/repo-hooks.js';
 import { ruleRepoKeyOf } from '../supervisor/repo-identity.js';
-import { paradigmCliResolver, wireLoops } from '../loops/wire.js';
+import { LOOPS_DRAIN_MS, paradigmCliResolver, wireLoops } from '../loops/wire.js';
 import { resolveLoopsEnabled } from '../loops/gate.js'; // #loops-gate
 import type { CardV1 } from '@a-company/gnomon-contracts';
 import { createApprovalPort } from '../broker/port.js';
@@ -109,6 +112,7 @@ import {
   type HumanDeviceVerbPorts,
 } from '../socket/index.js';
 import { createGuiOpenHandler } from '../socket/gui-open.js';
+import { RpcRefusal } from '../socket/rpc.js';
 import { createDaemonStopHandler } from '../socket/daemon-stop-verb.js';
 import { spkiBase64Url, WebEndpoint, type LaunchGrant } from '../web/endpoint.js';
 import type { LaunchAsker } from '../web/launch-cap.js';
@@ -196,12 +200,22 @@ import { ConfigPrefs, CONFIG_PREFS_SEED_KINDS, type PrefsAsker, type PrefsRow } 
 import { VoiceLiabilityAcks, VOICE_LIABILITY_ACK_SEED_KINDS, type LiabilityAckAsker, type LiabilityAckRow } from '../voice/liability-ack.js';
 import { spawn as spawnChild } from 'node:child_process';
 import { childNodePath, runningAsSea } from './sea.js';
-import { custodyOf, KERNEL_SEAL_ROW_KIND, KernelPubSealed, migrationCardLines, migrationRows, readKernelSeal, requestKernelCert, resolveCustody, sealFilePresent, sealRowPayload, tamperCardLines, writeKernelSeal, type CustodyResolution, type KernelCertResult, type KernelCustodyStatus, type SealRead } from '../identity/index.js';
+import { custodyOf, renewedCustodyCert, KERNEL_SEAL_ROW_KIND, KernelPubSealed, migrationCardLines, migrationRows, readKernelSeal, requestKernelCert, resolveCustody, type KernelCertRecord, sealFilePresent, sealRowPayload, tamperCardLines, writeKernelSeal, type CustodyResolution, type KernelCertResult, type KernelCustodyStatus, type SealRead } from '../identity/index.js';
 import { HelperLogAnchor } from '../identity/log-anchor.js';
 import { LOG_QUARANTINE_SCHEMA } from '../identity/decision-batch.js';
 import { beginRootDecision } from '../manifest/grant-lock.js';
 import { ClickMode, PresenceModeFold, PresenceModeRequests, type ClickHelperPort } from '../broker/click-mode.js';
 import { mintId } from '@a-company/gnomon-contracts';
+import { AppHost, APP_HOST_ROW_KINDS } from '../apps/link.js';
+import type { AppCheckStarter } from '../apps/connection.js';
+import { createAppRequests } from '../apps/requests.js';
+import { raisePairCard } from '../apps/pair-card.js';
+import { AppCertificate } from '../apps/certificate.js';
+import { loadAppAliasKey } from '../apps/alias.js';
+import { APP_SOCKET_NAME, validateAppViewRequest } from '@a-company/gnomon-contracts';
+import { AppViewSources, APP_VIEW_ROW_KINDS } from '../apps/view-source.js';
+import { ShowRouter, type ShowSettings, type WrapperWindowChannel } from '../apps/show.js';
+import { appWindowFacts } from '../apps/window-facts.js';
 
 /**
  * `stop`: an accepted daemon-stop card (§3.1 I3, F3). `upgrade`: an accepted daemon-stop{reason:'upgrade'} card,
@@ -213,6 +227,8 @@ export type DaemonExitReason = 'idle' | 'signal' | 'error' | 'stop' | 'upgrade';
 /** Events named after the §9.1 `daemon` and `socket` kinds; the kernel log takes them at M1.2. */
 export type DaemonEvent =
   | { kind: 'daemon.start'; pid: number; socketPath: string; via: EndpointVia; idleMs: number }
+  /** #app-link (step 3): the paired-app link could not keep a promise (the person is told; see AppHost notices) */
+  | { kind: 'app.link.notice'; what: string; detail?: string }
   | { kind: 'daemon.exit'; reason: DaemonExitReason }
   | { kind: 'daemon.lock.refused'; reason: string; holderPid?: number }
   /** T-2026-10-19-017: a silent holder whose process started after the pidfile was written (a recycled pid) was reclaimed. */
@@ -243,6 +259,8 @@ export interface DaemonOptions {
   /** `gnomon mod` pickup scan period (default PICKUP_SCAN_MS); tests shorten it */
   modPickupMs?: number;
   home: string;
+  /** #app-window: the DEV-ONLY home rule (a same-user app window may widen). Only `gnomon dev up` passes it; a marker file never does. */
+  developmentHome?: boolean;
   idleMs?: number;
   /** Test seam: per-subscription undelivered-frame cap (default 10 000, §4.9). */
   subscriptionBacklogCap?: number;
@@ -258,6 +276,11 @@ export interface DaemonOptions {
   approvalsKey?: ApprovalsKey & { onHelperExit?(cb: () => void): void; onHelperPush?(cb: (p: HelperPush) => void): void; closeArm?(armId: string): Promise<void> };
   /** M1.3: the helper child the keys live behind; closed (EOF: every unlock dies) at shutdown. */
   helper?: HelperTransport;
+  /**
+   * #app-link (step 3): the helper's CURRENT pin and version, read on each use (a re-pinned helper is the one used). The
+   * app check and the kernel certificate need it. Absent: the app link is unavailable (no-certificate) and stays closed.
+   */
+  appHelper?: { helperPinNow(): PinnedHelper; helperVersion(): string | undefined };
   /**
    * #kernel-custody test seam (TD-2026-10-29-746 S2): treat this process as the signed SEA for the kernel cert.
    * Default: runningAsSea(). Production never passes it.
@@ -362,7 +385,9 @@ export interface DaemonHandle {
    */
   requestStop(connId: string, reason?: DaemonStopReason): Promise<CardV1>;
   /** `gnomon open` (kernel side): start the web endpoint if needed and mint a launch token for an authenticated human device connection. */
-  requestWebLaunch(connId: string, via?: LaunchAsker, o?: { appBound?: boolean }): Promise<LaunchGrant>;
+  requestWebLaunch(connId: string, via?: LaunchAsker, o?: { appBound?: boolean; openedByApp?: boolean }): Promise<LaunchGrant>;
+  /** #app-show (design 2.8): the wrapper channel attaches its writer and launch here; its `window` and `raised` lines come back through receive. */
+  readonly wrapperWindows: { attach(chan: Omit<WrapperWindowChannel, 'withdraw'>): () => void; receive(line: unknown): void };
   /** The web endpoint, once started (null before the first launch). */
   web(): WebEndpoint | null;
   /** Supervised children (sessions, local runners, mods): stopped and awaited before every exit. */
@@ -422,6 +447,8 @@ export interface DaemonSeams {
   drainDeadlineMs?: number;
   /** #folder-picker: runs the chooser instead of /usr/bin/osascript, and the platform it is offered on */
   folders?: { runChooser?: ChooserRunner; platform?: NodeJS.Platform };
+  /** #app-link (step 3) test seam: the app check the daemon starts for a connection (default: the signed check child). Production never passes it. */
+  appStartCheck?: AppCheckStarter;
 }
 
 /** How long a live pidfile holder whose socket is silent is given (it may be the race winner mid-start) before `holder-silent`. */
@@ -595,7 +622,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   // #kernel-custody (TD-2026-10-29-746 S2): the kernel cert for this start (signed SEA + helper >= 1.11.0), recorded
   // on this key's kernel-pub line; no cert is custody partial, never a failed start.
   const kernelPem = (kernelSigner as Partial<SoftwareEd25519Signer>).publicKeyPem;
-  const certResult: KernelCertResult =
+  let certResult: KernelCertResult =
     typeof kernelPem === 'string'
       ? await requestKernelCert({ helper: opts.helper ?? null, signer: { keyId: kernelSigner.keyId, publicKeyPem: kernelPem }, logId: log.logId, sea: opts.custodySea ?? runningAsSea() })
       : { cert: null, why: 'not-sea', detail: 'the kernel key has no public PEM' };
@@ -647,6 +674,13 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     },
   });
   const pendingRows = new Set<Promise<unknown>>();
+  /** A kernel row, as the log holds it: the books fold it from this (#app-link). Tracked like appendRow. */
+  const appendRowRecorded = (kind: string, payload: Record<string, unknown>): Promise<{ seq: number; kind: string; principal: string; keyId?: string; at?: string; payload: unknown }> => {
+    const p = log.append({ kind, principal: kernelPrincipal, payload }).then((r) => ({ seq: r.seq, kind, principal: kernelPrincipal, keyId: r.event.keyId, at: r.event.at, payload }));
+    pendingRows.add(p);
+    void p.finally(() => pendingRows.delete(p)).catch(() => undefined);
+    return p;
+  };
   const appendRow = (kind: string, payload: Record<string, unknown>, ids: { connId?: string; deviceId?: string } = {}): Promise<void> => {
     const p = log.append({ kind, principal: kernelPrincipal, payload, ...ids }).then(() => undefined);
     pendingRows.add(p);
@@ -726,6 +760,14 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   let resolveExited!: (r: DaemonExitReason) => void;
   const exited = new Promise<DaemonExitReason>((r) => (resolveExited = r));
 
+  /** #app-link (step 3): the paired-app host, built at boot once the log is folded; stopped before the web endpoint */
+  let appHost: AppHost | null = null;
+  /** #app-requests (step 3): request.app.pair and request.app.settings, against the host of this start (refused while it is off) */
+  // #app-window (R1, the development rule): only a development home lets a plain gui page the person opened widen. The
+  // start option says so (`gnomon dev up` passes it); the kernel never reads a marker file on disk. Read once at this start
+  const appRequests = createAppRequests(() => appHost, undefined, { developmentHome: opts.developmentHome === true });
+  /** #app-link (2d): the view's inputs (rows, names, settings) for each app and for request.app.view; built with the host */
+  let appViews: AppViewSources | null = null;
   const shutdown = (reason: DaemonExitReason): Promise<void> => {
     if (stopping) return stopping;
     stopping = (async () => {
@@ -768,6 +810,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
         } catch {
           /* shutdown before the supervisor existed */
         }
+        // #app-link: the app socket ends first (bye to each app), then the pending revokes are retried
+        await appHost?.stop(reason === 'upgrade' ? 'restarting' : 'stopping').catch(() => undefined);
         await web?.stop(reason === 'idle' ? 'idle' : 'daemon-exit').catch(() => undefined);
         emit({ kind: 'daemon.exit', reason });
         hub.close();
@@ -788,6 +832,22 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
           await room.close();
         } catch {
           /* shutdown before the room existed */
+        }
+        try {
+          // #loop-events, #loop-land's revert scan and timers: the exit listener is removed, watchers and pending triggers are
+          // closed, waiting lands stop retrying (their commits stay parked), and running checks are aborted, as the exit hook
+          // would abort them. Nothing here lands or reverts a commit. Called last, after the children, the app socket and the
+          // web endpoint have stopped (wire.ts close()).
+          loops.close();
+        } catch {
+          /* shutdown before the loops were wired */
+        }
+        try {
+          // the runs close() aborted write their end rows while the log is still open; bounded, and nothing after the bound.
+          // Its own try: a close that threw still gets the seal (drained() is what stops the loops' late appends)
+          await loops.drained(LOOPS_DRAIN_MS);
+        } catch {
+          /* shutdown before the loops were wired */
         }
         clearInterval(diagTimer);
         clearInterval(tokenTimer);
@@ -1045,7 +1105,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       .drain(seams.drainDeadlineMs !== undefined ? { deadlineMs: seams.drainDeadlineMs } : {})
       .catch(() => undefined) // a drain that failed part way still exits: the new kernel sweeps what it left (rule 4)
       .then(() => {
-        const resume = gui && resumeToken ? resumeRecordOf(resumeToken, { principal: gui.principal, deviceId: gui.deviceId, ns: authority.ns ?? UNPROVISIONED_NS }, Date.now()) : null;
+        const resume = gui && resumeToken ? resumeRecordOf(resumeToken, { principal: gui.principal, deviceId: gui.deviceId, ns: authority.ns ?? UNPROVISIONED_NS, openedByApp: gui.openedByApp !== false }, Date.now()) : null;
         // Aegis H: keep the port bound: the listener leaves the endpoint open and goes to the successor as an fd
         const listener = process.platform === 'win32' ? null : (web?.detachListener() ?? null);
         upgradeHandoff = { preferPort, successorKeyPem, resume, listener };
@@ -1979,6 +2039,24 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     onChange: () => supervisor.noteModeChange(),
   });
   rulesSweep = () => rulesApply.expireDue();
+  // #app-show (design 2.8, rules 1 and 10): the show router. Its books are the paired-app host's, read at each check; with the
+  // link off no grant is live, so every show is refused not-allowed. The wrapper channel attaches through handle.wrapperWindows.
+  const appLogLastMs = (): number | undefined => {
+    const at = Date.parse(log.lastEventAt());
+    return Number.isFinite(at) ? at : undefined;
+  };
+  const showRouter = new ShowRouter({
+    now: () => Date.now(),
+    live: (appId) => appHost?.grants.get(appId, Date.now(), appLogLastMs()) ?? null,
+    effective: (g) => (appHost?.settings.effective({ identity: { teamId: g.binding.teamId, identifier: g.binding.identifier }, ceiling: { scopes: g.scopes, names: g.names } }) ?? {}) as unknown as ShowSettings,
+    passwordOpen: () => broker.presencePromptOpen(),
+    visible: (g, hsid) => appViews?.answer(g).sessions.some((x) => x.hsid === hsid && x.sent === true) ?? false,
+    notify: (connId, method, params) => web?.notifyConn(connId, method, params) ?? false,
+    cardInSession: (cardId, hsid) => {
+      const c = broker.card(cardId);
+      return c !== undefined && c.state === 'pending' && c.hsid === hsid;
+    },
+  });
   const dispatcherCommon = {
     voice,
     voiceClient: {
@@ -2132,6 +2210,49 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       }, asker, payload),
       sessionNames: { rename: (asker: Parameters<SessionNames['rename']>[0], payload: unknown) => sessionNames.rename(asker, payload), namesFor: (principal: string) => sessionNames.namesFor(principal), hide: (asker: Parameters<SessionNames['hide']>[0], payload: unknown) => sessionNames.hide(asker, payload), hiddenFor: (principal: string) => sessionNames.hiddenFor(principal) },
       prefs: { request: (asker: PrefsAsker, payload: unknown) => configPrefs.request(asker, payload), forDevice: (deviceId: string) => configPrefs.forDevice(deviceId) },
+      // #app-link (step 3): status.apps for the human class; with no host (the link is off this start) it says so
+      apps: {
+        pair: (asker: Parameters<typeof appRequests.pair>[0], payload: unknown) => appRequests.pair(asker, payload),
+        settings: (asker: Parameters<typeof appRequests.settings>[0], payload: unknown) => appRequests.settings(asker, payload),
+        notice: (asker: Parameters<typeof appRequests.notice>[0], payload: unknown) => appRequests.notice(asker, payload),
+        status: () => appHost?.status() ?? { available: { available: false, why: 'platform' }, pairing: null, apps: [], settings: [] },
+        revoke: async (asker: { principal: string | undefined }, payload: unknown) => {
+          const appId = payload !== null && typeof payload === 'object' && typeof (payload as { appId?: unknown }).appId === 'string' ? (payload as { appId: string }).appId : '';
+          if (!/^app:[0-9A-HJKMNP-TV-Z]{26}$/.test(appId)) throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'request.app.revoke takes {appId: app:<ULID>}');
+          if (!appHost) throw new RpcRefusal('UNSUPPORTED', 'app-unavailable', 'the app link is off for this start');
+          const r = await appHost.requestRevoke(asker.principal ?? null, appId);
+          if (!r.ok) throw new RpcRefusal('NOT_FOUND', 'not-found', 'no paired app has that id');
+          return {};
+        },
+        // #app-link (2d): request.app.view{appId}, the human's read of what that app is sent; no row, nothing changes
+        view: async (_asker: { principal: string | undefined }, payload: unknown) => {
+          if (validateAppViewRequest(payload).length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'request.app.view takes {appId: app:<ULID>}');
+          if (!appHost || !appViews) throw new RpcRefusal('UNSUPPORTED', 'app-unavailable', 'the app link is off for this start');
+          const appId = (payload as { appId: string }).appId;
+          const logLast = Date.parse(log.lastEventAt());
+          const grant = appHost.grants.get(appId, Date.now(), Number.isFinite(logLast) ? logLast : undefined);
+          if (grant === null) throw new RpcRefusal('NOT_FOUND', 'not-found', 'no paired app has that id');
+          return appViews.answer(grant);
+        },
+      },
+      // #app-window (design 2.8): request.app.window from a gui page (a show's answer, or Open in Gnomon), and the approve mark of an app-opened window
+      appWindow: {
+        request: (asker: Parameters<typeof showRouter.request>[0], payload: unknown) => {
+          const r = showRouter.request(asker, payload);
+          if (!r.ok) throw new RpcRefusal(r.code, r.why, `request.app.window refused: ${r.why}`);
+          return {};
+        },
+        approveFor: (connId: string) => showRouter.appWindowApproveFor(connId),
+        // #app-window-gate: what the dispatcher's gate reads for a page an app opened (the router's binding, the broker's card)
+        gateDeps: {
+          sessionOf: (connId: string) => showRouter.sessionOf(connId),
+          approveFor: (connId: string) => showRouter.appWindowApproveFor(connId),
+          cardOf: (cardId: string) => {
+            const c = broker.card(cardId);
+            return c === undefined ? undefined : { hsid: c.hsid, kind: String(c.kind) };
+          },
+        },
+      },
       rooms: { request: (asker: LeaseAsker, kind: LeaseRequestKind, payload: unknown) => roomRequests.request(asker, kind, payload), status: (principal: string) => roomRequests.status(principal) },
       voiceLiabilityAck: { ack: (asker: LiabilityAckAsker, payload: unknown) => voiceAcks.ack(asker, payload), ackFor: (principal: string | undefined) => voiceAcks.ackFor(principal) },
       loops: loops.port,
@@ -2170,7 +2291,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     const cls = c?.credential === 'read-token' ? 'readToken' : (c?.principalKind ?? 'none');
     return stopCards.request({ connId, principal: c?.principal, principalClass: cls, credential: c?.credential }, reason);
   };
-  const requestWebLaunch = async (connId: string, via: LaunchAsker = 'in-process', lo: { appBound?: boolean } = {}): Promise<LaunchGrant> => {
+  const requestWebLaunch = async (connId: string, via: LaunchAsker = 'in-process', lo: { appBound?: boolean; openedByApp?: boolean } = {}): Promise<LaunchGrant> => {
     const asker = dispatcher.clients().find((c) => c.connId === connId);
     if (!asker) throw new LifecycleRefusal('web-launch-refused', 'no authenticated unix-socket connection with that connId', { connId });
     if (typeof kernelPem !== 'string') throw new LifecycleRefusal('web-launch-refused', 'the kernel key has no public PEM to hand the page (keystore custody is M1.3)');
@@ -2190,6 +2311,9 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       holdIdle: () => idle.hold('subscriber'),
       ...(opts.web?.lingerMs !== undefined ? { lingerMs: opts.web.lingerMs } : {}),
       ...(opts.web?.authDeadlineMs !== undefined ? { authDeadlineMs: opts.web.authDeadlineMs } : {}),
+      // #app-window: a page's mark is set before this runs; a page an app opened may get the show waiting for it
+      onAuthed: (c) => showRouter.pageAuthed(c.connId, appWindowFacts({ credential: c.credential, surface: c.client?.surface ?? null, appBound: c.appBound, openedByApp: c.openedByApp })),
+      onClosed: (connId) => showRouter.pageClosed(connId),
       dispatcher: (endpointPath, webHook) =>
         createKernelDispatcher({
           ...dispatcherOptionsFor('web', dispatcherCommon, { humanVerbs }),
@@ -2222,6 +2346,105 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     })(),
     { principals: kernelPrincipals, isKernelKey: (k, seq) => log.isKernelKey(k, seq) },
   );
+  // #app-link (step 3): the paired-app books are folded from the log, and the pending revokes honoured, before the app
+  // socket can open. Without a valid certificate and identity the socket answers nothing (fail closed): see the blockers
+  // reported with this step. A failure to read the app key leaves the link off for this start, and says so.
+  try {
+    const appRows = [...log.read({ reader: { class: 'human' }, kinds: APP_HOST_ROW_KINDS })].flatMap((v) =>
+      v.view === 'full' ? [{ seq: v.seq, kind: v.event.kind, principal: v.event.principal, keyId: v.event.keyId, at: v.event.at, payload: v.event.payload }] : [],
+    );
+    const appHelper = opts.appHelper;
+    const kernelPublic = typeof kernelPem === 'string' ? kernelPem : null;
+    // the first certificate is the one this start already has (certResult, above); later ones ask the running helper
+    let firstCert: KernelCertRecord | null = certResult.cert ?? null;
+    const appCert: AppCertificate = new AppCertificate({
+      fetch: async () => {
+        if (!appHelper || kernelPublic === null) return null;
+        // a renewal is a new cert from the helper: the custody status reads it too (design: "update the custody status")
+        let rec = firstCert;
+        if (rec === null) {
+          const renewed = await requestKernelCert({
+            helper: opts.helper ?? null,
+            signer: { keyId: kernelSigner.keyId, publicKeyPem: kernelPublic },
+            logId: log.logId,
+            sea: opts.custodySea ?? runningAsSea(),
+          });
+          certResult = renewedCustodyCert(certResult, renewed);
+          rec = renewed.cert;
+        }
+        firstCert = null;
+        return rec ? { record: rec, identity: appServerIdentity(kernelSigner, rec) } : null;
+      },
+      now: () => Date.now(),
+      onChange: () => void appHost?.refresh(),
+    });
+    // #app-link (2d): one reader of an app's view, used by the socket (what the app is sent) and by request.app.view
+    const appAliasKey = loadAppAliasKey(home);
+    const views = new AppViewSources({
+      now: () => Date.now(),
+      liveRows: (now) => [...supervisor.viewRows(now).rows, ...supervisor.localViewRows(now).rows],
+      names: sessionNames,
+      settings: () => appHost!.settings,
+      aliasKey: appAliasKey,
+    });
+    appViews = views;
+    const appAvailable = (): { available: true } | { available: false; why: 'helper-too-old' | 'no-root' | 'no-certificate' | 'platform' | 'not-listening' } => {
+      if ((opts.platform ?? process.platform) !== 'darwin') return { available: false, why: 'platform' };
+      if (authority.rootKeyId === null) return { available: false, why: 'no-root' };
+      if (!appHelper || !versionAtLeast(appHelper.helperVersion() ?? null, HELPER_OP_MIN['app-check'] as string)) return { available: false, why: appHelper ? 'helper-too-old' : 'no-certificate' };
+      return appCert.identity() === null ? { available: false, why: 'no-certificate' } : { available: true };
+    };
+    appHost = await AppHost.boot(
+      {
+        home,
+        socketPath: path.join(home, APP_SOCKET_NAME),
+        logId: log.logId,
+        kernelPrincipal,
+        isKernelKey: (keyId: string, seq?: number) => log.isKernelKey(keyId, seq),
+        root: authority,
+        // the row as the log holds it (seq, key and principal), so the books can fold it at once
+        append: (kind, payload) => appendRowRecorded(kind, payload),
+        // the app-pair card: raised and expired through the broker, decided on its root path (pair-card.ts)
+        pairCards: {
+          raise: (input) => raisePairCard(broker, input).then(() => undefined),
+          expire: (cardId, why) => broker.expire(cardId, why),
+        },
+        now: () => Date.now(),
+        // the log's own clock (its newest row of any kind): a wall clock set back never brings an ended grant back
+        logLastMs: () => {
+          const at = Date.parse(log.lastEventAt());
+          return Number.isFinite(at) ? at : undefined;
+        },
+        ids: { card: () => mintId('card'), app: () => mintId('app') },
+        ownTeamId: HELPER_TEAM,
+        gnomonVersion: GNOMON_VERSION,
+        aliasKey: appAliasKey,
+        certificate: appCert,
+        startCheck: async (socket, signal) => {
+          if (seams.appStartCheck !== undefined) return seams.appStartCheck(socket, signal);
+          if (!appHelper) return { ok: false };
+          const started = await AppCheck.startAsync({ pin: appHelper.helperPinNow(), helperVersion: appHelper.helperVersion(), socket, signal });
+          return started.ok ? { ok: true, check: started.check } : { ok: false };
+        },
+        show: (grant, hsid) => showRouter.show(grant, hsid),
+        passwordOpen: () => broker.presencePromptOpen(),
+        view: views.source,
+        onCard: () => undefined,
+        available: appAvailable,
+        notice: (what, detail) => emit({ kind: 'app.link.notice', what, ...(detail !== undefined ? { detail } : {}) }),
+        // keepRunning: an app connected with the setting on holds the idle exit (apps/keep-running.ts)
+        holdIdle: () => idle.hold('app'),
+      },
+      appRows,
+    );
+    // #app-link (2d): a session row that can change a view re-checks the connected apps (coalesced; nothing with no socket)
+    log.onCommit((e) => {
+      if (APP_VIEW_ROW_KINDS.has(e.kind)) appHost?.viewChanged();
+    });
+  } catch (err) {
+    emit({ kind: 'app.link.notice', what: 'listen-failed', detail: err instanceof Error ? err.message.slice(0, 120) : 'unknown' });
+    appHost = null;
+  }
   let orphanSweep: { orphans: number; stopped: number };
   try {
     // §2.4 rule 4: before serving anyone, stop what a crashed daemon left running
@@ -2347,6 +2570,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     shutdown,
     requestStop,
     requestWebLaunch,
+    wrapperWindows: { attach: (chan: Omit<WrapperWindowChannel, 'withdraw'>) => showRouter.attach({ ...chan, withdraw: (t: string) => web?.withdrawLaunch(t) ?? false }), receive: (line: unknown) => showRouter.receive(line) },
     web: () => web,
     children,
     mods,

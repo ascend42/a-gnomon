@@ -132,7 +132,7 @@ import { SERVER_FEATURES } from './auth.js';
 import { resolveRef } from '../refs/resolve.js';
 import { refuseAppend, type AppendClass } from './log-append.js';
 import type { SessionPort } from '../supervisor/port.js';
-import { CONFIG_PREFS_REQUEST, isModId, MOD_ABI_ID, PREFS_HELLO_FEATURE, ROOMS_HELLO_FEATURE, RefusedError, type AuthPrefs } from '@a-company/gnomon-contracts';
+import { APP_HELLO_FEATURE, CONFIG_PREFS_REQUEST, isModId, MOD_ABI_ID, PREFS_HELLO_FEATURE, ROOMS_HELLO_FEATURE, RefusedError, type AuthPrefs } from '@a-company/gnomon-contracts';
 import type { VoiceControl } from '../voice/voice-control.js';
 
 const SESSION_METHODS: readonly string[] = ['session.open', 'session.send', 'session.stop'];
@@ -140,6 +140,7 @@ import { voiceApproveRefusal } from '../broker/broker.js';
 import { voiceStatusFor } from '../voice/voice-requests.js';
 import { MOD_ADMIN_REQUESTS } from '../modhost/mods-admin.js';
 import type { ApprovalPort } from '../broker/port.js';
+import { windowGateRefusal, type WindowGateDeps } from '../apps/window-gate.js';
 import { asRpcRefusal, parseLogReadParams, readerFor, readOnePage, SUBSCRIPTION_BACKLOG_CAP, MAX_SUBSCRIPTIONS_PER_CONNECTION, type ReadLog, type SubscriptionHub } from './log-read.js';
 
 const REPORT_HASH = /^sha256:[0-9a-f]{64}$/;
@@ -217,6 +218,7 @@ export function matrixClass(kind: PrincipalKind): MatrixClass {
     case 'session':
     case 'mod':
     case 'voice':
+    case 'app':
       return kind;
     default:
       return 'peer'; // kernel and peer are never socket clients: refused everywhere
@@ -516,6 +518,27 @@ export interface HumanRequestPort {
    * the human on a gui or device connection ONLY (the asker and its connId are stamped here; no presence). status() is
    * the human class's status.rooms for THAT human, sent only to a connection that negotiated the hello feature `rooms`.
    */
+  /**
+   * #app-link (step 3): status.apps for the human class, and request.app.revoke (a narrowing: no password). Both are for a
+   * human on a gui or device connection only; the asker's principal and connId are stamped here.
+   */
+  apps?: {
+    status(): unknown;
+    revoke(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, payload: unknown): Promise<unknown>;
+    /** #app-link (step 3): request.app.pair (open widens: the window's own check; close needs no password) */
+    pair?(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined; surface?: string | null; appBound?: boolean }, payload: unknown): Promise<unknown>;
+    /** #app-link (step 3): request.app.settings (a plan appended row by row; a widening change needs the window's own check) */
+    settings?(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined; surface?: string | null; appBound?: boolean }, payload: unknown): Promise<unknown>;
+    /** #app-link (2d): request.app.view{appId}: the human's read of what one app is sent (no row, nothing changes) */
+    view?(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, payload: unknown): Promise<unknown>;
+    /** #app-link (step 3, item 5): request.app.notice{seen}: the person checked the damaged-list notice (no row; answers {}) */
+    notice?(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, payload: unknown): Promise<unknown>;
+  };
+  /**
+   * #app-window (design 2.8): request.app.window from a gui page (its show answer, or Open in Gnomon), and the effective
+   * appWindowApprove of the app that opened a page's window (read at each press; false for any other connection).
+   */
+  appWindow?: { request(asker: AppWindowAskerOf, payload: unknown): unknown; approveFor(connId: string): boolean; gateDeps?: WindowGateDeps | null };
   rooms?: {
     request(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, kind: 'request.lease.release' | 'request.lease.enforce', payload: unknown): Promise<unknown>;
     status(principal: string): unknown[];
@@ -662,6 +685,33 @@ export interface KernelDispatcher {
   timerCount(): number;
 }
 
+/** #app-window: the asker request.app.window is handed (the page's own facts, copied from the connection). */
+export interface AppWindowAskerOf {
+  readonly connId: string;
+  readonly credential?: string;
+  /** the page's hello surface, required (window-facts.ts): the main window and landing are read from it */
+  readonly surface: string | null;
+  readonly appBound?: boolean;
+  readonly openedByApp?: boolean;
+}
+
+/** The window gate, read again (Aegis wiring finding 5): a press that waits on a password prompt still needs its window to allow it. */
+export function windowStillAllows(s: { credential?: string | undefined; openedByApp?: boolean | undefined; connId: string }, verb: string, params: unknown, deps: WindowGateDeps | null): boolean {
+  if (s.credential !== 'gui' || s.openedByApp === false) return true;
+  return windowGateRefusal(s.connId, verb, params, deps) === null;
+}
+
+/**
+ * #app-window (design 2.8): the page mark an approval context carries, for a gui page only. A page an app opened (its
+ * mark is not false) is marked openedByApp, and appWindowApprove is the app's setting read now. Any other credential
+ * carries no mark at all, so a device or CLI decision is never treated as a page's.
+ */
+export function windowMarkOf(s: { credential?: string | undefined; openedByApp?: boolean | undefined; connId: string }, appWindow: { approveFor(connId: string): boolean } | undefined): { openedByApp?: boolean; appWindowApprove?: boolean } {
+  if (s.credential !== 'gui') return {};
+  const openedByApp = s.openedByApp !== false;
+  return { openedByApp, appWindowApprove: openedByApp && appWindow !== undefined && appWindow.approveFor(s.connId) === true };
+}
+
 export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
   const conns = new Map<string, ConnAuthState>();
   const timers = new Map<string, NodeJS.Timeout[]>();
@@ -729,6 +779,8 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
       // 8.2:session-hide (Aegis condition 5): THIS human's hidden sessions only; the GUI's authority after an eviction
       ...(o.requests?.sessionNames?.hiddenFor && cls === 'human' && s.principal ? { sessionsHidden: o.requests.sessionNames.hiddenFor(s.principal) } : {}),
       ...(o.requests?.loops && cls === 'human' ? { loops: o.requests.loops.status() } : {}),
+      // #app-link (step 3): status.apps, for a human on a gui or device connection that negotiated the `apps` feature
+      ...(o.requests?.apps && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && (s.features ?? []).includes(APP_HELLO_FEATURE) ? { apps: o.requests.apps.status() } : {}),
       // 8.3:linked-sessions (#repo-room): the rooms, for a human on a gui or device connection that negotiated `rooms`
       ...(o.requests?.rooms && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && s.principal && (s.features ?? []).includes(ROOMS_HELLO_FEATURE) ? { rooms: o.requests.rooms.status(s.principal) } : {}),
       // S4 (#click-approvals): the Touch ID switch, the arming state and whether THIS connection is the app (human only)
@@ -931,9 +983,17 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
 
   const serve = async (s: ConnAuthState, m: string, frame: RpcRequestFrame, ctx: ConnectionContext): Promise<unknown> => {
     const cls = matrixClassOf(s);
+    // #app-link (8.4): an app's kind is refused on this socket whatever the verb (its protocol is gnomon-app:v1 on app.sock)
+    if (cls === 'app') throw new RpcRefusal('AUTH', 'app-not-client', 'apps are not clients on this socket (#app-link)', { verb: m }, { closeAfter: true });
     const access: Access = accessOf_(m, cls);
     // default deny: only a declared non-empty tier passes (an undefined permission is never "no restriction")
     if (typeof access !== 'string' || access.length === 0) throw new RpcRefusal('FORBIDDEN', 'matrix', `${m} is not callable by a ${cls} principal (§5)`, { verb: m, principalClass: cls });
+    // #app-window-gate (design 2.8): a gui page an app opened (its mark is not false) makes only the calls the gate allows,
+    // before any route; every other verb and request kind is app-window. The person's own pages are not marked and pass.
+    if (s.credential === 'gui' && s.openedByApp !== false) {
+      const why = windowGateRefusal(s.connId, m, frame.params, o.requests?.appWindow?.gateDeps ?? null);
+      if (why !== null) throw new RpcRefusal('FORBIDDEN', 'app-window', `app-window: ${why}`, { verb: m });
+    }
     if (READ_METHODS.includes(m)) {
       const reads = o.reads;
       if (!reads) throw new RpcRefusal('ENGINE', 'not-implemented', `${m} is not implemented yet (lands with ${VERB_MILESTONES[m]})`, { verb: m, milestone: VERB_MILESTONES[m] });
@@ -976,7 +1036,7 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
       if (cls === 'voice') throw asRpcRefusal(voiceApproveRefusal()); // every form, before any port (G-ABI-02 voice row)
       if (cls === 'human' && o.approvals) {
         try {
-          return await o.approvals.approve({ connId: s.connId, principal: s.principal!, principalClass: cls, surface: s.client?.surface ?? null, credential: s.credential ?? 'device', ...(s.deviceId ? { deviceId: s.deviceId } : {}), ...(s.appBound === true && s.credential === 'gui' ? { appBound: true } : {}), isLive: () => !ctx.closed && conns.get(s.connId) === s }, frame.params);
+          return await o.approvals.approve({ connId: s.connId, principal: s.principal!, principalClass: cls, surface: s.client?.surface ?? null, credential: s.credential ?? 'device', ...(s.deviceId ? { deviceId: s.deviceId } : {}), ...(s.appBound === true && s.credential === 'gui' ? { appBound: true } : {}), ...windowMarkOf(s, o.requests?.appWindow), isLive: () => !ctx.closed && conns.get(s.connId) === s && windowStillAllows(s, 'approve', frame.params, o.requests?.appWindow?.gateDeps ?? null), goneWhy: () => (!ctx.closed && conns.get(s.connId) === s ? 'window' : 'closed') }, frame.params);
         } catch (err) {
           throw asRpcRefusal(err);
         }
@@ -1208,7 +1268,7 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
         const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
         if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
         try {
-          const decide = { connId: s.connId, principal: s.principal!, principalClass: cls, surface: s.client?.surface ?? null, credential: s.credential ?? 'device', ...(s.deviceId ? { deviceId: s.deviceId } : {}), ...(s.appBound === true && s.credential === 'gui' ? { appBound: true } : {}), isLive: () => !ctx.closed && conns.get(s.connId) === s };
+          const decide = { connId: s.connId, principal: s.principal!, principalClass: cls, surface: s.client?.surface ?? null, credential: s.credential ?? 'device', ...(s.deviceId ? { deviceId: s.deviceId } : {}), ...(s.appBound === true && s.credential === 'gui' ? { appBound: true } : {}), ...windowMarkOf(s, o.requests?.appWindow), isLive: () => !ctx.closed && conns.get(s.connId) === s };
           return await o.requests.sessionReset({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential, decide }, pa.payload);
         } catch (err) {
           throw asRpcRefusal(err);
@@ -1229,7 +1289,7 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
         const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
         if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
         try {
-          const decide = { connId: s.connId, principal: s.principal!, principalClass: cls, surface: s.client?.surface ?? null, credential: s.credential ?? 'device', ...(s.deviceId ? { deviceId: s.deviceId } : {}), ...(s.appBound === true && s.credential === 'gui' ? { appBound: true } : {}), isLive: () => !ctx.closed && conns.get(s.connId) === s };
+          const decide = { connId: s.connId, principal: s.principal!, principalClass: cls, surface: s.client?.surface ?? null, credential: s.credential ?? 'device', ...(s.deviceId ? { deviceId: s.deviceId } : {}), ...(s.appBound === true && s.credential === 'gui' ? { appBound: true } : {}), ...windowMarkOf(s, o.requests?.appWindow), isLive: () => !ctx.closed && conns.get(s.connId) === s };
           return await o.requests.fileReview(pa.kind, { connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential, decide }, pa.payload);
         } catch (err) {
           throw asRpcRefusal(err);
@@ -1281,6 +1341,58 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
         if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append{kind:'${LOCAL_PROBE_REQUEST}', payload:{model, base?, compat?}}`);
         try {
           return await o.requests.local.probe({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential }, pa.payload);
+        } catch (err) {
+          throw asRpcRefusal(err);
+        }
+      }
+      // #app-link (2d): request.app.view{appId}, gui or device human only; answered before any append, so no row is written
+      if (pa?.kind === 'request.app.view' && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.apps?.view) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        try {
+          return await o.requests.apps.view({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential }, pa.payload);
+        } catch (err) {
+          throw asRpcRefusal(err);
+        }
+      }
+      // #app-link (step 3): request.app.revoke{appId}, gui or device human only; no row for the request itself (the revoke writes its own)
+      if (pa?.kind === 'request.app.revoke' && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.apps) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        try {
+          return await o.requests.apps.revoke({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential }, pa.payload);
+        } catch (err) {
+          throw asRpcRefusal(err);
+        }
+      }
+      // #app-link (step 3, item 5): request.app.notice{seen}, gui or device human only; no row (the port ends the damaged mark)
+      if (pa?.kind === 'request.app.notice' && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.apps?.notice) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        try {
+          return await o.requests.apps.notice({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential }, pa.payload);
+        } catch (err) {
+          throw asRpcRefusal(err);
+        }
+      }
+      // #app-link (step 3): request.app.pair and request.app.settings, gui/device human only (their own checks: requests.ts)
+      if ((pa?.kind === 'request.app.pair' || pa?.kind === 'request.app.settings') && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.apps && (pa.kind === 'request.app.pair' ? o.requests.apps.pair : o.requests.apps.settings)) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        // #app-window (R1): the window's mark rides the asker, so a page an app opened is refused app-window there
+        const asker = { connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential, surface: s.client?.surface ?? null, ...(s.appBound === true ? { appBound: true } : {}), openedByApp: s.credential === 'gui' ? s.openedByApp !== false : false };
+        try {
+          return await (pa.kind === 'request.app.pair' ? o.requests.apps.pair!(asker, pa.payload) : o.requests.apps.settings!(asker, pa.payload));
+        } catch (err) {
+          throw asRpcRefusal(err);
+        }
+      }
+      // #app-window (design 2.8): request.app.window from a gui page; the page's mark travels with the asker, never a client value
+      if (pa?.kind === 'request.app.window' && cls === 'human' && s.credential === 'gui' && o.requests?.appWindow) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        try {
+          return await o.requests.appWindow.request({ connId: s.connId, credential: s.credential, surface: s.client?.surface ?? null, ...(s.appBound === true ? { appBound: true } : {}), ...(s.openedByApp !== undefined ? { openedByApp: s.openedByApp } : {}) }, pa.payload);
         } catch (err) {
           throw asRpcRefusal(err);
         }

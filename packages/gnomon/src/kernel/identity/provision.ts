@@ -178,6 +178,8 @@ export interface OpenedIdentity {
   pin: PinnedHelper;
   /** TD-2026-10-19-063: re-pin a changed helper binary and respawn `serve` (no card; fail closed). */
   repin(): Promise<string>;
+  /** #app-link (step 3): the helper's pin now, after any re-pin (the field `pin` is the pin at open). */
+  helperPinNow(): PinnedHelper;
 }
 
 /**
@@ -232,7 +234,7 @@ export async function openHardwareIdentity(
         return !!pem && p256KeyId(createPublicKey(pem)) === record.rootKeyId;
       },
     });
-    return { record, root, approvals, helper, pin, repin: () => repinner.check() };
+    return { record, root, approvals, helper, pin, repin: () => repinner.check(), helperPinNow: () => holder.pin };
   } catch (e) {
     await helper.close().catch(() => undefined);
     if (e instanceof IdentityError) throw e;

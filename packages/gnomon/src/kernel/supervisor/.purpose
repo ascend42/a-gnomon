@@ -170,6 +170,21 @@ components:
     tests:
       - test/mod-mcp-relay-neurons.e2e.test.ts
       - test/session-hide-live.test.ts
+  app-view-rows:
+    description: >-
+      #app-link (2d): SessionSupervisor.viewRows and LocalLane.viewRows (supervisor.ts, local-session.ts), read-only lists
+      for kernel/apps/view.ts, never on the permission path. A session is registered on the open path (its owner, folder,
+      repo key and git root are read there, constant work plus a bounded walk of its folder) and exited on the exit path
+      (its real end time), so an app that connects later lists the sessions that ended earlier in this run with their end
+      time, and nothing polls. The 2.7 start time is read from kernel facts, not remembered: idle since the open or the last turn's end, working since the turn permit's issue time, waiting since the oldest pending card's raise time (its ULID id). LiveViewFacts keeps the ended
+      sessions (LIVE_VIEW_ENDED_CAP) and the per-run memory; a session that leaves without its exit being seen is forgotten.
+      The waiting-card count reads the broker once per call. viewRows(now) returns {gen, rows}; gen moves only when a
+      session joins or leaves the list or a listed 2.7 state changes. Tests: test/session-view-rows.test.ts,
+      test/session-view-rows-local.test.ts, test/app-view.test.ts (LiveViewFacts).
+    traps:
+      - The register and exit calls sit on the open and exit paths. A respawn that reuses the hsid registers again and clears its ended entry.
+      - The project key is ruleRepoKeyOf over the roots, the same key the rules use, so a root, a subfolder and a worktree of one repo share a project.
+      - A starting session (not yet registered) is not listed; its owner is unknown until it registers.
   session-names:
     description: >-
       #session-names (8.0:session-rename, spec §3.3 "Session names").
@@ -988,9 +1003,11 @@ components:
       the first cause kept, one row per cause) and taintedUuidsOf (the
       daemon's inheritance fold, SupervisorOptions.priorTaint). The
       supervisor taints a Claude session on a WebFetch/WebSearch tool_result
-      in #onLine (a subagent's included), at spawn for a loop origin or a
-      resume of a tainted uuid (inherited), and in send() for a peer
-      (origin peer or principalKind peer) before any await; it emits
+      in #onLine (a subagent's included) and at spawn for a loop origin or a
+      resume of a tainted uuid (inherited). send() refuses a peer (origin peer
+      or principalKind peer) in both lanes before any row or permit
+      (T-2026-12-23-022): sessions share context, never turns. The supervisor
+      emits
       !session.tainted{hsid, uuid, cause, tool?, toolUseId?} once per cause.
       Tainted: the first-party and outside-read passes are skipped,
       alwaysFresh is set on every card (standingMayCover in

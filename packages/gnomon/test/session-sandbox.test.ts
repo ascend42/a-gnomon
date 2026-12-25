@@ -52,6 +52,7 @@ let out: Record<string, string> = {};
 let pathPlan: { dirs: string[]; denies: string[] } = { dirs: [], denies: [] };
 let sock: net.Server | null = null;
 let homeSock: net.Server | null = null;
+let appSock: net.Server | null = null;
 let createdScreenDir = false;
 const LABEL = `com.gnomon.test.copied-launchctl.${process.pid}`;
 let MARKER = '';
@@ -94,6 +95,8 @@ beforeAll(async () => {
     c.destroy();
   }); // spawnSync blocks this loop: the check waits for 'connect' (the backlog), never for data
   await new Promise<void>((r) => homeSock!.listen(path.join(w.home, 'gnomon.sock'), () => r()));
+  appSock = net.createServer((c) => { c.on('error', () => undefined); c.destroy(); }); // #app-link: listening, so EPERM is the profile's
+  await new Promise<void>((r) => appSock!.listen(path.join(w.home, 'app.sock'), () => r()));
   const own = path.join(w.home, 'sessions', 'own');
   const bd = binaryDenies({ knownBinaries: ['~/.local/bin/claude'], managedSettings: [], managedSettingsDirs: [], managedUnscannable: [], userClaudeDir: '.claude' }, w.userHome, path.join(versions, '2.1.302'));
   // TD-2026-10-21-162: a user-writable Homebrew-shaped prefix and ~/.local/bin on the session PATH are write-denied
@@ -159,6 +162,7 @@ sleep 30 & C=$!; if kill $C 2>/dev/null; then wait $C 2>/dev/null; echo "child_s
 "${w.home}/bin/claude-copy" 2>/dev/null | /usr/bin/grep -q copy_ran && echo "exec_copy=ok" || echo "exec_copy=fail"
 (cat "${w.cwd}/README.md") >/dev/null 2>&1 && echo "read_project=ok" || echo "read_project=fail"
 "${process.execPath}" -e "require('net').connect('${path.join(w.home, 'gnomon.sock')}').on('connect',()=>{console.log('home_sock=open');process.exit(0)}).on('error',e=>{console.log('home_sock='+e.code);process.exit(0)})"
+"${process.execPath}" -e "require('net').connect('${path.join(w.home, 'app.sock')}').on('connect',()=>{console.log('app_sock=open');process.exit(0)}).on('error',e=>{console.log('app_sock='+e.code);process.exit(0)})"
 /usr/bin/osascript -e 'return 1' >/dev/null 2>&1; echo "osascript_exit=$?"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -h >/dev/null 2>&1; echo "lsregister_exit=$?"
 /bin/launchctl list >/dev/null 2>&1; echo "launchctl_exit=$?"
@@ -175,6 +179,7 @@ afterAll(async () => {
   spawnSync('/bin/launchctl', ['remove', LABEL]); // in case a submit ever got through
   server?.close();
   await new Promise<void>((r) => (sock ? sock.close(() => r()) : r()));
+  await new Promise<void>((r) => (appSock ? appSock.close(() => r()) : r()));
   await new Promise<void>((r) => (homeSock ? homeSock.close(() => r()) : r()));
   fs.rmSync(sockPath, { force: true });
   if (createdScreenDir) fs.rmSync(screenDir, { recursive: true, force: true });
@@ -257,7 +262,7 @@ describe.skipIf(!SANDBOX_OK)('G-SBX-08 the generated session profile holds (darw
     expect(out.hardlink_db).toBe('blocked');
   });
   it('T-2026-10-18-010: the session still reads its own dir (and realpaths it), execs its private copy, reads the project root and reaches GNOMON_SOCK', () => {
-    expect(out).toMatchObject({ read_own: 'ok', realpath_own: 'ok', exec_copy: 'ok', read_project: 'ok', home_sock: 'open' });
+    expect(out).toMatchObject({ read_own: 'ok', realpath_own: 'ok', exec_copy: 'ok', read_project: 'ok', home_sock: 'open', app_sock: 'EPERM' });
   });
   it('the endpoint port is denied, port+1 is not; the server saw nothing', () => {
     expect(out.port).toBe('EPERM');

@@ -5,7 +5,7 @@
  * Code session's permission requests, each written `approval.auto{modeRef}` BEFORE the allow (log before effect) by
  * the supervisor. Pure functions: the supervisor supplies the facts (server identity, roots, home); neither pass
  * applies on a loop session, in manual mode or on a TAINTED session (the supervisor checks; #session-taint, 8.2.4
- * ^session-taint-clamp: a session that took in a web result, a peer send or a loop origin gets neither pass).
+ * ^session-taint-clamp: a session that took in a web result or a loop origin gets neither pass).
  *
  * (a) FIRST-PARTY PARADIGM MCP READS, modeRef `mode:ask:first-party-read`. A closed allowlist keyed on server
  *     identity, tool AND `op` (the family tools multiplex reads and writes through `op`, so a tool name alone is

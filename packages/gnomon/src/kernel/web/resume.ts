@@ -43,6 +43,11 @@ export interface ResumeBinding {
   deviceId: string;
   /** the root namespace of the kernel that minted it (a successor on another root refuses it) */
   ns: string;
+  /**
+   * #app-window: the page's mark. Required: a record without one (written by an older Gnomon) is not resumable at all
+   * (parseResumeRecord refuses it, so the page gets the same answer as any unknown token).
+   */
+  openedByApp: boolean;
 }
 
 export interface ResumeRecord extends ResumeBinding {
@@ -60,7 +65,7 @@ export function mintResumeToken(): string {
 }
 
 export function resumeRecordOf(token: string, b: ResumeBinding, now: number, ttlMs = RESUME_TOKEN_TTL_MS): ResumeRecord {
-  return { schemaVersion: 'gnomon-gui-resume:v1', digest: digestOf(token), principal: b.principal, deviceId: b.deviceId, ns: b.ns, mintedAt: now, expiresAt: now + ttlMs };
+  return { schemaVersion: 'gnomon-gui-resume:v1', digest: digestOf(token), principal: b.principal, deviceId: b.deviceId, ns: b.ns, openedByApp: b.openedByApp, mintedAt: now, expiresAt: now + ttlMs };
 }
 
 /**
@@ -76,7 +81,9 @@ export function parseResumeRecord(raw: unknown, now: number): ResumeRecord | nul
   if (typeof o.principal !== 'string' || typeof o.deviceId !== 'string' || typeof o.ns !== 'string') return null;
   if (typeof o.mintedAt !== 'number' || typeof o.expiresAt !== 'number') return null;
   if (o.expiresAt - o.mintedAt > RESUME_TOKEN_TTL_MS || o.expiresAt <= now || o.mintedAt > now + 5_000) return null;
-  return { schemaVersion: 'gnomon-gui-resume:v1', digest: o.digest, principal: o.principal, deviceId: o.deviceId, ns: o.ns, mintedAt: o.mintedAt, expiresAt: o.expiresAt };
+  // #app-window: a record with no mark (an older Gnomon wrote it) is refused: it cannot resume a page it cannot place
+  if (typeof o.openedByApp !== 'boolean') return null;
+  return { schemaVersion: 'gnomon-gui-resume:v1', digest: o.digest, principal: o.principal, deviceId: o.deviceId, ns: o.ns, openedByApp: o.openedByApp, mintedAt: o.mintedAt, expiresAt: o.expiresAt };
 }
 
 export type ResumeClass = { kind: 'unknown' } | { kind: 'expired' } | { kind: 'replay' } | { kind: 'principal' } | { kind: 'fresh'; binding: ResumeBinding };
@@ -119,10 +126,11 @@ export class ResumeGate {
     const b = Buffer.from(rec.digest, 'hex');
     if (a.length !== b.length || !timingSafeEqual(a, b)) return this.#miss();
     if (this.#used) return { kind: 'replay' };
+    if (typeof rec.openedByApp !== 'boolean') return { kind: 'unknown' }; // defence: parseResumeRecord never hands one over
     this.#used = true; // single use, whatever the outcome below
     if ((this.#o.now ?? Date.now)() > rec.expiresAt) return { kind: 'expired' };
     if (rec.ns !== this.#o.ns || !this.#o.isHumanDevice(rec.principal, rec.deviceId)) return { kind: 'principal' };
-    return { kind: 'fresh', binding: { principal: rec.principal, deviceId: rec.deviceId, ns: rec.ns } };
+    return { kind: 'fresh', binding: { principal: rec.principal, deviceId: rec.deviceId, ns: rec.ns, openedByApp: rec.openedByApp } };
   }
 
   #miss(): ResumeClass {

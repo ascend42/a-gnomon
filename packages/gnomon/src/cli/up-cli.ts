@@ -280,12 +280,14 @@ export async function startUpKernel(home: string, deps: UpDeps = {}): Promise<Up
     throw e;
   }
   if (!hw) throw new UpRefusal('unprovisioned', `${home} has no hardware identity (keys/identity.json)`, ['gnomon setup']);
+  const held: OpenedIdentity = hw;
   let handle: DaemonHandle;
   let device: ReturnType<typeof deviceOf>;
   try {
     device = deviceOf(home, hw);
     const start = deps.start ?? startDaemon;
-    handle = await start({ home, rootAuthority: hw.root, approvalsKey: hw.approvals, helper: hw.helper, ...(deps.idleMs !== undefined ? { idleMs: deps.idleMs } : {}) });
+    // #app-link (step 3): the helper's current pin and version, so the app check and the kernel certificate use the helper that runs now
+    handle = await start({ home, rootAuthority: held.root, approvalsKey: held.approvals, helper: held.helper, appHelper: { helperPinNow: () => held.helperPinNow(), helperVersion: () => held.helper.version }, ...(deps.idleMs !== undefined ? { idleMs: deps.idleMs } : {}) });
   } catch (e) {
     await hw.helper.close().catch(() => undefined);
     if (isLifecycleRefusal(e) && e.reason === 'already-running') throw new UpRefusal('daemon-running', `a kernel already runs on ${home}: ${e.message}`, ['stop it first (Ctrl-C in its terminal), or let it exit on idle']);

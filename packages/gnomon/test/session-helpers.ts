@@ -40,7 +40,11 @@ export function sessionWorld(): SessionWorld {
 }
 
 export function setMode(w: SessionWorld, mode: Record<string, unknown>): void {
-  fs.writeFileSync(path.join(w.stubDir, 'mode.json'), JSON.stringify(mode));
+  // written whole, then renamed: a fake claude that is starting reads this file once, and a half-written read would
+  // leave it with no instructions for the rest of its life
+  const f = path.join(w.stubDir, 'mode.json');
+  fs.writeFileSync(`${f}.new`, JSON.stringify(mode));
+  fs.renameSync(`${f}.new`, f);
 }
 
 export function trace(w: SessionWorld): Array<Record<string, unknown>> {

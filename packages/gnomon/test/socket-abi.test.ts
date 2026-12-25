@@ -823,6 +823,12 @@ describe('G-SOCK-04 log.append of a kernel-owned kind ⇒ FORBIDDEN for every cl
           // 8.3:linked-sessions: request.voice.liability.ack (a consent record) is served for the human's own device too
           // 8.3:linked-sessions slice 12 (#repo-room): request.lease.release and request.lease.enforce are served for the human's own device too
           expect(e, kind).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
+        } else if (cls === 'human' && (kind === 'request.app.pair' || kind === 'request.app.settings')) {
+          // #app-link (step 3): served for the human's own device (requests.ts); a bad payload is BAD_REQUEST and appends nothing
+          expect(e, kind).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
+        } else if (cls === 'human' && (kind === 'request.app.revoke' || kind === 'request.app.notice')) {
+          // #app-link (step 3): served for the human's own device (a narrowing, no password; request.app.notice answers {} and writes no row); a bad payload is BAD_REQUEST and appends nothing
+          expect(e, kind).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
         } else if (cls === 'human' && kind.startsWith('request.loop.')) {
           // 8.0:loops (#loop-registry, #loop-runner): served for the human's own device; a bad payload is BAD_REQUEST and appends nothing
           expect(e, kind).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });

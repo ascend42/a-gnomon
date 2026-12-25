@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "bye",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "why"
+  ],
+  "properties": {
+    "why": {
+      "type": "string",
+      "enum": [
+        "stopping",
+        "restarting",
+        "revoked",
+        "expired",
+        "paused"
+      ]
+    }
+  }
+}

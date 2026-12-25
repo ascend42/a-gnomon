@@ -29,6 +29,10 @@ import { clearRestarting, markRestarting, noteResume, peekResumeKey, restarting,
 import { applyPreset, BLOCK_SAFE_COMMANDS, filterCommands, paletteEntries, placeWorkshop, resolveMotion, resolveTheme, togglePane, type Command, type Layout, type ThemeChoice, type WorkshopPlace } from '../core/commands.js';
 import { parseStaleMsg, STALE_CHANNEL, staleView, watchStale, type StaleState } from '../core/stale.js';
 import { applyCwdHint, clearCwdHint, cwdHintOf, decidePin, displayPath, type CwdHint, type CwdHintTarget, hostSurface, type LaunchLook, parseLaunchFragment, PIN_KEY } from '../core/launch.js';
+import { AnswersInFlight, DEFAULT_SHOW_WAIT_MS, SESSION_RECORD_KEY, epochOfPerf, landingHolds, mainRaiseGuard, pendingLabelOf, planShow, readSessionRecord, sessionRecordFor, showWaitOf, staleChannelAllowed } from '../core/session-window.js';
+import { appsStatusOf, sharedValue } from '../core/apps.js';
+import { parseGuiOpen, parseGuiShow, showAnswer, type GuiShow } from '../core/session-show.js';
+import { HELD_KEYS, installPressGate, markHeld, mountSessionGate, pressCountOf, type PressKind, type SessionGate, type SessionSwap } from './session-window.js';
 import { rootRowsOf, approveParamsOf, editScopesOf, isBrokeredCard, askDetailOf, askNote, displayText, localNsOf, markCardBody, NR_FENCE, permissionTitleOf, prefixOptionsOf, cardFlags, cardVoiceOf, h, mdBlocks, mdInline, renderCard, stampWord, type MiniDoc, type MiniEl, type ScrollBodyEl, gitVerbOf, toolScopesOf, workCheckOf } from '../core/render.js';
 import { base64UrlToBytes, keyIdOfSpki, verifiedDecisions } from '../core/server-sig.js';
 import { Follow, INTENT_MS, ScrollIntent, scrollEvent } from '../core/follow.js';
@@ -55,14 +59,17 @@ import { mountStandingFeed } from './standing-feed.js';
 import { cardIn, notArrivedText, uncoverStack, type CardLabel, type CoveringSheet } from './card-focus.js';
 import { mountToasts, noticeChannel, type Notice, type NoticeOptions, type ToastHandle, type Toasts } from './toasts.js';
 import { RULE_RAN_TOAST, ruleRanByMerge, ruleRanOf, ruleRanText, type RuleRanBy, ruleRevokeFailWords, ruleRevokeRequest, trustDropToastOf, TRUST_DROP_TOAST, type ToastKind } from '../core/toasts.js';
-import { mountSettings } from './settings-sheet.js';
+import { appsKey, mountSettings } from './settings-sheet.js';
 import { afterSave, applyRequest, beforeClose as rulesBeforeClose, discard as rulesDiscard, emptyRulesUi, expiryToastOf, reconcile as rulesReconcile, refusedResult, RULE_ROW_KINDS, rulesBlock, rulesStatusOf, ruleLearnedText, repinNoticeOf, repinRevertRequestOf, RULE_LEARNED_TOAST, REPIN_TOAST, stageOff, stageOn, stageRemove, toggleFold, toggleOffMenu, unstage, type RulePreset } from '../core/rules.js';
 import { LocalModelController } from './local-model.js';
 import { McpServersController } from './mcp-servers.js';
+import { CARD_ARM_MS, AppsPress } from './apps-press.js';
+import { appsForSettings, paintAppClocks, pairCardEl, pairKeysEl } from './apps-panel.js';
+import { APPS_SECTION } from '../core/apps.js';
 import { MCP_SECTION, mcpStatusOf } from '../core/mcp-servers.js';
 import { changeForm, localCurrentOf, localStatusOf, requestLine, setupForm, LOCAL_SECTION } from '../core/local-model.js';
 import { parseMotion, parseTheme, settingsModel, themeSwitchEntries, unlockSeenOf } from '../core/settings.js';
-import { autoWorkGrantRequest, grantCoversFor, grantRequest, isKernelPrincipal, kernelPrincipalOf, revokeOutcome, revokeRequest, standingStatusOf } from '../core/standing.js';
+import { folderMapOf, autoWorkGrantRequest, grantCoversFor, grantRequest, isKernelPrincipal, kernelPrincipalOf, revokeOutcome, revokeRequest, standingStatusOf } from '../core/standing.js';
 import { autoWorkAvailable, autoWorkGrantRow, autoWorkOffer, defaultScope, EDIT_RULE_REVOKE_LABEL, EDIT_RULE_REVOKE_NOTE, EDITS_BY_RULE_CHIP, EDITS_BY_RULE_NARROW, EDITS_BY_RULE_NARROW_NAME, menuEntries, modeChip, modeLabel, modeRequest, nextRunMode, planFor, RUN_MODES, scopeEntries, sessionModeOf, type ModeScope, type RunMode } from '../core/modes.js';
 import { captureDismiss, captureDisplayOf, capturePollMs, captureStatusOf, captureStep, freshCapture, meterShownOf, type CaptureTrack, type GhostText, voiceRefusalText } from '../core/capture.js';
 import { appMenuModel, APP_MENU_RUNS, linkView, menuKey, PANES_RUN, triggerKey, whoLine, type AppMenuRow, type LinkState } from '../core/header.js';
@@ -159,6 +166,8 @@ let verifyKey: string | null = null;
 let status: Record<string, unknown> | null = null;
 store.loopCardsHidden = () => loopsOff(loopsOf(status)); // TD-2026-10-24-447: stale 8.0.0 loop cards are neither shown nor counted
 let focused: string | null = null; // hsid
+/** #session-window: the small window's gate when this page is the small window (session mode); null for the main window */
+let swin: SessionGate | null = null;
 let modPanelRow: (row: { kind?: unknown } | null) => void = () => undefined; // K0 mod panels hook
 let stackScoped = false;
 /**
@@ -187,6 +196,8 @@ let localRev = 0; // review M1: bumped when a local row is stamped or marked uns
 const refusals = new Map<string, ShownRefusal>();
 /** Verified decision keys per (cardId, contentHash) under the current verifyKey (C4, I4). */
 const verified = new Map<string, string[]>();
+/** cards whose signatures are being checked right now (their entry above is still empty) */
+const checking = new Set<string>();
 const verifiedKey = (cardId: string, contentHash: string): string => `${cardId}\n${contentHash}`;
 const shortKeyId = (spki: string): string => {
   try {
@@ -498,6 +509,7 @@ function resetTranscript(): void {
 /** S2.4: the chat header (session name in the title font; ■ project · backend · started HH:MM · elapsed) and the
  * quiet empty centre when nothing is focused and the kernel feed view is not open. */
 function paintChatHead(): void {
+  paintSessionWindow(); // #session-window: ended and its strip follow the session's state
   const s = focused ? store.sessions.get(focused) : undefined;
   const title = s ? sessionTitle(s) : focused ? focused.slice(-10) : feedView ? 'kernel feed' : 'No session open';
   put($('transcript-title'), title);
@@ -537,7 +549,7 @@ function paintChatHead(): void {
     meta.appendChild(h(doc, 'span', { class: 'chead-when' }, `${started ? ` · started ${started}` : ''}${mins !== null && Number.isFinite(mins) ? ` · ${mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h ${mins % 60}m`}` : ''}`) as unknown as Node);
   }
   const t = s ? sessionTitle(s) : '';
-  $<HTMLTextAreaElement>('composer-text').placeholder = s ? `Reply to ${t}${t.endsWith('…') ? '' : '…'}` : 'Open a session to write to it';
+  if (!swin) $<HTMLTextAreaElement>('composer-text').placeholder = s ? `Reply to ${t}${t.endsWith('…') ? '' : '…'}` : 'Open a session to write to it'; // #session-window: the gate says "This session has ended" and the rest
   fitChatHead();
   const empty = $('empty');
   empty.hidden = !!focused || feedView;
@@ -808,7 +820,7 @@ function itemEl0(it: FoldedItem): HTMLElement {
       ? [h(doc, 'span', { class: 't' }, at), it.text]
       : it.role === 'card' && it.cardId !== undefined && askAnswers.has(it.cardId)
         ? [`answered · ${askAnswers.get(it.cardId)!}`] // Mika Delta 11: what this page answered (text node, sanitized by h)
-        : [it.text];
+        : [swin && it.role === 'card' ? it.text.replace('(decide it in the stack)', '(decide it below)') : it.text];
   if (it.role === 'raw' && it.detail !== undefined) {
     // the raw view: a row folds open to its whole line (the activity fold: ▸ / ▾, Enter or Space, the same expanded set)
     const k = rawFoldKey(it);
@@ -1222,6 +1234,7 @@ function paintTranscript(remeasure = false): void {
 
 /* ── narrow widths: the side panes are drawers behind the header toggles (styles.css @media) ── */
 function toggleDrawer(which: 'sessions' | 'stack'): void {
+  if (swin) return; // #session-window: the sessions and decisions panes are not in the small window
   const d = document.querySelector('.desk')!;
   const open = !d.classList.contains(`open-${which}`);
   d.classList.remove('open-sessions', 'open-stack');
@@ -1677,6 +1690,36 @@ async function saveRename(hsid: string, current: string | null, typed: string): 
 const PILE_MAX = 6;
 const RELAYOUT_GUARD_MS = 300;
 let stackLaidOutAt = -Infinity;
+/**
+ * #gui-connected-apps: a pairing card lands on top of the stack and moves every card under it (and moves them back when
+ * it goes). A press already under way holds that change until it is over, and no card in the stack takes a press that
+ * began before the cards had been still for the pairing card's own wait (CARD_ARM_MS).
+ */
+let stackPairs = '';
+let stackMovedAt = -Infinity;
+let stackDown = false;
+let stackDownAt = -Infinity;
+let stackOwed: Set<string> | null = null;
+/** When the press behind this click began: its pointer going down, or now for a key. */
+const pressBegan = (e: Event): number => ((e as MouseEvent).detail > 0 ? stackDownAt : performance.now());
+function watchStackPress(): void {
+  document.addEventListener('pointerdown', (e) => {
+    stackDownAt = performance.now();
+    stackDown = e.isPrimary && e.button === 0 && !e.ctrlKey && !!(e.target as HTMLElement).closest?.('#stack');
+  }, true);
+  const lift = (): void => {
+    if (!stackDown) return;
+    // after the click this release makes
+    setTimeout(() => {
+      stackDown = false;
+      const owed = stackOwed;
+      stackOwed = null;
+      if (owed) void paintStack(owed);
+    }, 0);
+  };
+  for (const t of ['pointerup', 'pointercancel', 'contextmenu']) document.addEventListener(t, lift, true);
+  window.addEventListener('blur', lift);
+}
 let pileOpen = false;
 /** S3: a card's project line: its repo basename in the ONE project hue (the rail's group hue for that repo). */
 function projectOfCard(c: { repo: string | null; hsid: string | null }): { name: string; hue: number } | null {
@@ -1701,7 +1744,9 @@ function settleDeparture(cardId: string): void {
   const d = departing.get(cardId);
   if (!d) return;
   departing.delete(cardId);
+  if (d.some((x) => x.el.classList.contains('kind-app-pair'))) stackMovedAt = performance.now();
   for (const x of d) x.el.remove();
+  apps.settled(); // #gui-connected-apps: Settings held its paint for the accepted card
   void paintStack();
 }
 /** The fade is done: close the space the card held (its measured height to 0), then remove it. */
@@ -1711,6 +1756,7 @@ function closeUp(cardId: string, el: HTMLElement): void {
   void el.offsetHeight; // the measured height is the transition's start
   el.classList.add('closing');
   el.style.height = '0px';
+  if (el.classList.contains('kind-app-pair')) stackMovedAt = performance.now();
   el.addEventListener('transitionend', (e) => {
     if ((e as TransitionEvent).propertyName === 'height') settleDeparture(cardId);
   });
@@ -1729,6 +1775,7 @@ function fadeOff(cardId: string, decision: string): void {
       st.textContent = stampWord(decision); // Aegis S4 low (1): the decision the kernel accepted
       // #gui-net-guard (Luna D9 §5): the failed-restart card's stamps (REWOUND, RESTARTING, RESUMED, LEFT STOPPED)
       if (el.classList.contains('kind-netguard-resume') && RESUME_CARD.stamp[decision]) st.textContent = RESUME_CARD.stamp[decision]!;
+      if (el.classList.contains('kind-app-pair')) st.textContent = 'CONNECTED'; // #gui-connected-apps
       st.classList.add('on');
     }
   }
@@ -1774,20 +1821,43 @@ async function paintStack(arrived: Set<string> = new Set()): Promise<void> {
   const focusRepo = focused ? (store.sessions.get(focused)?.repo ?? null) : null;
   // TD-2026-10-24-447: with loops off in this build a loop-trust / loop-choice card still held from an 8.0.0 install is not shown
   const cards = (stackScoped && focused ? store.stack(focusRepo) : store.stack()).filter((c) => !departing.has(c.cardId));
+  cards.sort((a, b) => Number(b.kind === 'app-pair') - Number(a.kind === 'app-pair')); // #gui-connected-apps: it is timed, so it comes first
   // fidelity 2: the comp's head ("Stack" · "4 · hover to fan"); the scope is a small filter key (named when it filters)
   const scoped = stackScoped && !!focused;
   put($('stack-scope'), scoped ? 'this project ▾' : '▾');
   $('stack-scope').title = scoped ? 'Showing this session\'s project only (click: all projects)' : 'Showing all projects (click: only this session\'s project)';
   $('stack-scope').setAttribute('aria-pressed', String(scoped));
   put($('inbox'), `${store.visibleCardCount()}`);
-  for (const c of cards) {
+  // #gui-connected-apps: the pairing card shows in Settings too, whatever the stack's filter: it is always checked
+  const unscoped = store.stack().filter((c) => c.kind === 'app-pair' && !departing.has(c.cardId) && !cards.some((x) => x.cardId === c.cardId));
+  apps.cardChanged();
+  for (const c of [...cards, ...unscoped]) {
     const k = verifiedKey(c.cardId, String(c.card.contentHash ?? ''));
     if (!verified.has(k) && verifyKey && session) {
       verified.set(k, []);
+      checking.add(k);
       verified.set(k, await verifiedDecisions(crypto.subtle, verifyKey, session.hello.serverKeyId, { cardId: c.cardId, contentHash: String(c.card.contentHash ?? ''), actions: Array.isArray(c.card.actions) ? c.card.actions : [] }));
+      checking.delete(k);
+      if (c.kind === 'app-pair') settings.repaint(); // its accept key shows once the kernel's signature checked out
     }
   }
+  const pairs = cards.filter((c) => c.kind === 'app-pair').map((c) => c.cardId).join(' ');
+  if (pairs !== stackPairs) {
+    if (stackDown) return void (stackOwed = new Set([...(stackOwed ?? []), ...arrived]));
+    stackPairs = pairs;
+    stackMovedAt = performance.now();
+  }
   const mk = (c: (typeof cards)[number], zone: 'pile' | 'pinned'): HTMLElement => {
+    // #gui-connected-apps: the pairing card has one face, here and in Settings
+    const pair = c.kind === 'app-pair' ? apps.pairCard() : null;
+    if (pair?.cardId === c.cardId) {
+      const el = pairCardEl(doc, pair) as unknown as HTMLElement;
+      if (arrived.has(`card-in:${c.cardId}`)) {
+        el.classList.add('arriving');
+        el.addEventListener('animationend', () => el.classList.remove('arriving'), { once: true });
+      }
+      return el;
+    }
     const el = renderCard(
       { doc },
       {
@@ -1821,6 +1891,7 @@ async function paintStack(arrived: Set<string> = new Set()): Promise<void> {
         netRun: c.kind === 'permission' ? netRunFaceOf(c.card, (cwd) => relCwdOf(c.hsid, cwd)) : null, // Luna D9 §3; Mika S16: contentHash-verified
         refusedLine: c.hsid ? refusedLineFor(c.hsid, c.raisedAt ?? null) : null, // Luna D9 §11
         localNs: localNsOf(session?.principal),
+        appWindow: swin ? swin.mark : null, // #session-window: an app-opened small window draws no approving key here
         // #gui-loops: the kernel's authorship basis (status.loops authoredBy agent-key-claim), never guessed from a name
         loopClaimedBy: c.kind.startsWith('loop-') ? loopClaimOf(c.card) : null,
         // Aegis C1e: what a root-class decision signs, verified against contentHash (null ⇒ no root key)
@@ -1832,6 +1903,8 @@ async function paintStack(arrived: Set<string> = new Set()): Promise<void> {
     ) as unknown as HTMLElement;
     if (c.kind === 'loop-trust' || c.kind === 'loop-choice') decorateLoopCard(el, c.kind, c.card, c.cardId);
     watchCardBody(el);
+    // #session-window (M3): a card built while the small window is held draws its approving keys held from the start
+    if (swin && !swin.live()) for (const k of el.querySelectorAll<HTMLElement>('[data-decision], [data-always-fold]')) markHeld(k, true);
     const r = refusals.get(c.cardId);
     if (r) el.appendChild(h(doc, 'p', { class: 'refusal' }, refusalText(r)) as unknown as Node);
     if (arrived.has(`card-in:${c.cardId}`)) {
@@ -1845,7 +1918,7 @@ async function paintStack(arrived: Set<string> = new Set()): Promise<void> {
     return el;
   };
   const pile = $('stack');
-  const refocus = alwaysFocusOf() ?? askFocusOf(); // a repaint keeps focus on an Always fold or choice (Mika 2026-10-23), or in a question card
+  const refocus = alwaysFocusOf() ?? askFocusOf() ?? pairFocusOf() ?? landFocusOf(); // a repaint keeps focus on an Always fold or choice (Mika 2026-10-23), or in a question card, or on the card Open in Gnomon landed on
   for (const id of [...askPicks.keys()]) if (!store.cards.has(id)) askPicks.delete(id); // #gui-ask-card: picks go with their card
   bodyWatch?.disconnect(); // every card is rebuilt below (card.body-scroll)
   clear(pile);
@@ -1868,7 +1941,7 @@ async function paintStack(arrived: Set<string> = new Set()): Promise<void> {
   clear(pinned);
   const mine = focused ? store.stack(focusRepo).filter((c) => c.hsid === focused) : [];
   // S2.6: the pinned cards carry their label (only when there are any)
-  if (mine.length) pinned.appendChild(h(doc, 'span', { class: 'lbl' }, 'Pending in this session') as unknown as Node);
+  if (mine.length) pinned.appendChild(h(doc, 'span', { class: 'lbl' }, pendingLabelOf(mine.length, swin !== null)) as unknown as Node); // F12: the count is the small window's
   // S4: a pinned card settles at one of four preset tilts (classes, never inline style), picked by its cardId
   for (const c of mine) {
     const el = mk(c, 'pinned');
@@ -1877,6 +1950,8 @@ async function paintStack(arrived: Set<string> = new Set()): Promise<void> {
     el.classList.add(['r-a', 'r-b', 'r-c', 'r-d'][x % 4]!);
     pinned.appendChild(el);
   }
+  swin?.paint();
+  paintArmed(); // a: an app-raised main window holds its approving keys until the wait ends
   // S4: cards still fading off go back where they were (the fresh paint never shows them twice)
   for (const d of departing.values())
     for (const x of d)
@@ -2186,6 +2261,15 @@ function onAskFocus(e: FocusEvent): void {
   const opt = b.dataset.askOther ? (b.closest('.ask-q')?.querySelectorAll('[data-ask-opt]').length ?? 0) : Number(b.dataset.askOpt);
   syncAsk(b.dataset.askCard ?? '', { q: Number(b.dataset.askQ), opt });
 }
+/** #gui-connected-apps: focus on the pairing card or one of its keys survives a stack repaint. */
+function pairFocusOf(): (() => void) | null {
+  const a = document.activeElement as HTMLElement | null;
+  const card = a?.closest<HTMLElement>('#stack .ca-pair');
+  if (!a || !card) return null;
+  const sel = `#stack .ca-pair[data-card-id="${CSS.escape(card.dataset.cardId ?? '')}"]`;
+  const act = a.dataset.lmAct;
+  return () => (document.querySelector<HTMLElement>(act ? `${sel} [data-lm-act="${act}"]` : sel) ?? document.querySelector<HTMLElement>(sel))?.focus({ preventScroll: true });
+}
 /** Before a stack repaint: a function that puts focus (and the caret) back in the same question card, or null. */
 function askFocusOf(): (() => void) | null {
   const a = document.activeElement as HTMLElement | null;
@@ -2200,8 +2284,16 @@ function askFocusOf(): (() => void) | null {
   };
 }
 
+/** F4 (W4): a card being answered is in use while any answer of this page is out, in both windows. */
+const answersOut = new AnswersInFlight();
+function markAnswering(busy: boolean): void {
+  mainCardPressed = busy;
+  swin?.answering(busy);
+}
 async function decide(cardId: string, decision: string, cardEl?: HTMLElement | null, keyEl?: HTMLElement | null): Promise<void> {
   if (!client) return;
+  // #gui-session-window (R3): after an app's show or open-main raised this window, no approval counts until the wait has passed
+  if (!mainRaiseGuard.counts(Date.now())) return;
   // Aegis S2/S3 M2: a key that moved under the pointer (the stack was just re-laid out) never takes the click
   if (performance.now() - stackLaidOutAt < RELAYOUT_GUARD_MS) return;
   let note: string | null = null;
@@ -2227,6 +2319,7 @@ async function decide(cardId: string, decision: string, cardEl?: HTMLElement | n
   const c0 = store.cards.get(cardId);
   const upgrade = decision === 'accept' && !!c0 && upgradeBannerOf([{ cardId, kind: c0.kind, card: c0.card as Record<string, unknown> }]) !== null;
   if (upgrade) markRestarting(sessionStorage, cardId);
+  markAnswering(answersOut.begin()); // F4 (W4): counted here, so every route into decide (a key, an Enter in a question) counts
   try {
     await client.call('approve', approveParamsOf(cardId, decision, note, keyEl ? { ...(keyEl.dataset.scope !== undefined ? { scope: keyEl.dataset.scope } : {}), ...(keyEl.dataset.prefix !== undefined ? { prefix: keyEl.dataset.prefix } : {}) } : null));
     refusals.delete(cardId);
@@ -2284,6 +2377,8 @@ async function decide(cardId: string, decision: string, cardEl?: HTMLElement | n
     if (upgrade && !(err instanceof RpcError && err.refusal.code === 'DELIVERY_UNKNOWN')) clearRestarting(sessionStorage);
     // approve needs the approvals key + presence (#identity M1.3): the refusal is shown as the kernel gave it
     if (err instanceof RpcError) refusals.set(cardId, err.refusal);
+  } finally {
+    markAnswering(answersOut.end());
   }
   void paintStack();
 }
@@ -2386,7 +2481,9 @@ slashMenu = mountSlashMenu(document, {
   host: $('composer'),
   now: () => Date.now(),
   access: (hsid) => slashAccessOf(hsid),
-  commands: SLASH_COMMANDS,
+  get commands() {
+    return swin ? SLASH_COMMANDS.filter((c) => sessionWindowRun(c.id)) : SLASH_COMMANDS; // M1: the small window lists only the commands it runs
+  },
   runAdded: (v) => {
     // the row is in the transcript at the press (memory only, like the composer echo)
     local.push({ seq: store.head + 0.5, kind: 'slash-run', connId: 'local', session: v.hsid, payload: { key: v.key, server: v.server, tool: v.tool }, at: v.at });
@@ -2485,7 +2582,67 @@ const kept = new KeptFlow({
     (el as HTMLElement | null | undefined)?.focus();
   },
 });
-const settings = mountSettings(document, {
+// #gui-connected-apps: which other apps may see the sessions; the pairing card in Settings and in the stack
+const appsSection = (): HTMLElement | null => document.querySelector(`#settings-body [data-section="${APPS_SECTION}"]`);
+const appPairCard = (): { cardId: string; card: Record<string, unknown>; verified: readonly string[] | null } | null => {
+  for (const c of store.stack()) if (c.kind === 'app-pair' && !departing.has(c.cardId)) {
+    const k = verifiedKey(c.cardId, String(c.card.contentHash ?? ''));
+    return { cardId: c.cardId, card: c.card as Record<string, unknown>, verified: checking.has(k) ? null : (verified.get(k) ?? null) };
+  }
+  return null;
+};
+const apps = new AppsPress({
+  call: (method, params) => (client ? client.call(method, params) : Promise.reject(new Error('not connected'))),
+  status: () => status,
+  linked: () => client !== null,
+  own: () => clickApprovalsOf(status).appBound === true,
+  repoName: (key) => folderMapOf(status).get(key)?.split('/').filter(Boolean).pop() ?? null,
+  feed: () => store.kernelFeed,
+  card: appPairCard,
+  now: () => Date.now(),
+  refreshStatus: () => refreshStatus(),
+  repaint: () => settings.repaint(),
+  sheetOpen: () => settings.isOpen(),
+  openSheet: () => settings.open(APPS_SECTION),
+  pageVisible: () => document.visibilityState === 'visible',
+  focusIn: () => {
+    const a = document.activeElement;
+    return a && appsSection()?.contains(a) ? 'section' : a?.closest('#settings') ? 'sheet' : 'elsewhere';
+  },
+  focus: (sel) => {
+    const el = appsSection()?.querySelector<HTMLElement>(sel) ?? null;
+    if (!el) return false;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: 'nearest' });
+    return document.activeElement === el;
+  },
+  paintKeys: (c) => {
+    for (const card of document.querySelectorAll<HTMLElement>(`.ca-pair[data-card-id="${CSS.escape(c.cardId)}"]:not(.leaving)`)) {
+      const old = card.querySelector('.ca-pair-foot');
+      if (!old) continue;
+      const act = old.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.lmAct : undefined;
+      const now = pairKeysEl(doc, c) as unknown as HTMLElement;
+      const tall = card.offsetHeight;
+      old.replaceWith(now);
+      if (card.offsetHeight !== tall && card.closest('#stack')) stackMovedAt = performance.now(); // a line under its keys moves the cards below
+      if (act) (now.querySelector<HTMLElement>(`[data-lm-act="${act}"]`) ?? card).focus({ preventScroll: true });
+    }
+  },
+  clocks: (left, total) => paintAppClocks(document, left, total, motionReduced()),
+  say: (text) => {
+    const l = appsSection()?.querySelector<HTMLElement>('[data-live]');
+    if (l && l.textContent !== text) l.textContent = text;
+  },
+  stamp: (cardId) => {
+    const inSheet = !!appsSection()?.querySelector(`[data-card-id="${CSS.escape(cardId)}"]`);
+    fadeOff(cardId, 'accept');
+    return inSheet && departing.has(cardId);
+  },
+  toast: (text, o) => void toasts().show(text, { kind: o.kind, persistent: o.persistent, ...(o.key ? { key: { label: o.key.label, onPress: (e: MouseEvent) => e.isTrusted && o.key!.press() } } : {}) }),
+});
+document.addEventListener('visibilitychange', () => apps.wake());
+const settingsSheet = mountSettings(document, {
+  apps,
   local: localModel,
   mcp: mcpServers,
   kept,
@@ -2510,6 +2667,7 @@ const settings = mountSettings(document, {
       rules: rulesBlock(rulesStatusOf(status), rulesUi, (hsid) => sessionName(hsid) || null),
       mcp: { ui: mcpServers.ui(), hsid: focused },
       kept: kept.ui(),
+      apps: appsForSettings(apps.view(), apps.live(), apps.repoView(currentMode()?.repo ?? null)),
     }),
   run: (id) => run(id, true), // the sheet acts on trusted presses only (settings-sheet.ts)
   revoke: (grantId) => void revokeGrant(grantId),
@@ -2566,6 +2724,8 @@ const settings = mountSettings(document, {
     },
   },
 });
+/** M1: the Settings sheet is not in the small window: every opener (the run, the menus, the keys, a link) comes through here */
+const settings = { ...settingsSheet, open: (...a: Parameters<typeof settingsSheet.open>) => (swin ? undefined : settingsSheet.open(...a)) };
 /**
  * #gui-rules-view: the one save. Narrowing applies at once; a batch that turns any rule back on comes back as ONE
  * strictness card that this same press decides allow (Touch ID or the Mac password once, the setMode pattern). A
@@ -2890,10 +3050,14 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
   // board header-5b: the link is quiet when well (a filled dot; its word only for screen readers); who and which
   // connection are in its title=, the Gnomon menu's who line and Settings → About (Kernel connection)
   setLink('connected', { principal: out.session.principal, connId: out.session.connId });
+  swin?.setConnected(true); // #session-window: a reconnect holds the small window again, and its approving keys are off (F5)
+  if (swin) void paintStack();
   c.onNotification((method, params) => {
     // Aegis N1: only the LIVE socket feeds the page (no row into the stores, no follow restarted over an old socket)
     if (client !== c) return;
     if (method === 'gui.resume') return void noteResume(sessionStorage, params);
+    if (method === 'gui.show') return void onGuiShow(c, params);
+    if (method === 'gui.open') return void onGuiOpen(params); // the main window: focus the session, land on the card // #session-window: an app shows a session (the small window only)
     if (method !== 'event') return;
     const p = (params ?? {}) as { row?: unknown; end?: { since?: number } };
     if (p.row) {
@@ -2916,6 +3080,7 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
         slashMenu?.flow.row(r); // C6'b2-1: a carded "/" run settled (read its result once); the open menu re-reads
         if (r.kind === 'session.memory' && settings.isOpen() && (r.payload as { op?: unknown } | undefined)?.op === 'delete') void kept.read(); // C6'b1: Kept memory
         mcpServers.row(r); // #gui-mcp-servers: our enable card's outcome
+        apps.row(r); // #gui-connected-apps: a connection, a refusal or a setting changed
       }
       modPanelRow(r); // K0 mod panels: a live #mod-host feed-kind row re-renders them (debounced)
     } else if (p.end) void followLog(c, logStore).catch(() => undefined);
@@ -2927,6 +3092,9 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
     client = null;
     session = null;
     stopStatusPolls();
+    swin?.setConnected(false); // #session-window: "Not connected to Gnomon" until the connection is back
+    apps.statusChanged(); // #gui-connected-apps: its clock and polls stop; the section says it is not connected
+    settings.repaint();
     linkComing = restarting(sessionStorage); // the board's held-still line says "Reconnecting" only when the page is
     dimSessions.linkDown(); // #gui-dim-session: an open board is held still; nothing is queued
     boardDock.repaint();
@@ -2971,7 +3139,13 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
 let staleStop = false;
 const reconnectBtn = (): HTMLElement => document.getElementById('reconnect-btn')!;
 let staleCh: BroadcastChannel | null | undefined;
+/**
+ * The stale-tab channel of this origin. The wrapper's web views share one data store, so every page of the origin hears
+ * it. The small session window never takes part (F7): it does not say "attached", answer "who", or react to a window that
+ * reconnected, so a reconnect in Gnomon's own window cannot take away the small window's Reconnect key.
+ */
 function staleChannel(): BroadcastChannel | null {
+  if (!staleChannelAllowed(swin !== null)) return null;
   if (staleCh === undefined) {
     staleCh = typeof BroadcastChannel === 'function' ? new BroadcastChannel(STALE_CHANNEL) : null;
     staleCh?.addEventListener('message', (e) => {
@@ -3122,6 +3296,7 @@ function paintNewSession(): void {
  * `kept`: it reopens on the choice Review re-pin card held (the folder; its remembered model follows), Open focused.
  */
 function openNewSessionSheet(kept: KeptChoice | null = null, group: { launch: GroupLaunch; key: string; name: string } | null = null): void {
+  if (swin) return; // #session-window: the small window opens no new session
   nsGroup = group?.launch ?? null;
   nsGroupKey = group?.key ?? null;
   nsGroupName = group?.name ?? '';
@@ -3302,6 +3477,7 @@ function localCardRequest(cardId: string): { at: number; line: string; entries: 
 }
 
 function focus(hsid: string | null): void {
+  if (swin) hsid = swin.hsid; // #session-window: the small window's focus is its one session, and no other
   if (width) widths.save(transcriptId(), width, heights);
   focused = hsid;
   boardDock.sessionChanged(); // the board leaf follows the session: the open dimension is left and what it lost is said
@@ -4098,6 +4274,7 @@ async function refreshStatus(): Promise<void> {
   standingFeed.repaint(); // F6: today's grant (status.standing)
   localModel.statusChanged(); // #gui-local-model: a card waiting from an earlier load; the check after an Allow
   rulesUi = rulesReconcile(rulesUi, rulesStatusOf(status), (cardId) => store.cards.has(cardId)); // #gui-rules-view
+  apps.statusChanged(); // #gui-connected-apps: how a pairing ended; its clock and polls
   mcpServers.reconcile(); // #gui-mcp-servers: marks for servers gone, broken or already on drop
   paintModNotice(); // #gui-mod-setup: the session's line for a mod server it does not have
   settings.repaint(); // #gui-settings: the sheet re-reads the same status
@@ -4588,7 +4765,7 @@ function closeMoreMenu(): void {
 }
 
 function openModeMenu(): void {
-  if (!currentMode()) return;
+  if (swin || !currentMode()) return; // #session-window: the run mode menu is not in the small window
   $('mode-menu').hidden = false;
   $('mode-btn').setAttribute('aria-expanded', 'true');
   paintModeMenu();
@@ -5376,6 +5553,7 @@ function loopsMenu(): { note: string; paused: boolean; off?: boolean } | null {
   return m ? { note: leafMeta(m), paused: m.pausedAll } : null;
 }
 function openAppMenu(focusAt: 'first' | 'last' | null): void {
+  if (swin) return; // #session-window: the Gnomon menu (its Settings and layout) is not in the small window
   closeVoiceMenu(false);
   appPanesOpen = false;
   $('wordmark-menu').hidden = false;
@@ -5409,6 +5587,7 @@ function openDimensions(): void {
 /** what had focus before ⌘K: Esc and a press on the scrim hand focus back to it (design-system sheet: Esc returns focus to whatever opened it) */
 let palOpener: HTMLElement | null = null;
 function openPalette(prefix = '', dims = false): void {
+  if (swin) return; // #session-window: the small window has no palette
   closeAppMenu();
   palDims = dims ? [] : null;
   palOrder = null;
@@ -5462,6 +5641,8 @@ function paintPalette(): void {
 }
 /** Run a command; `trusted` is the gesture's browser trust flag (Event.isTrusted; Aegis L2/L3): a request-making command needs it. */
 function run(id: string, trusted: boolean, event?: Event): void {
+  // #session-window: the commands that open or switch a part the small window does not show do nothing there
+  if (swin && !sessionWindowRun(id)) return; // M1: the small window runs only what it can show; Settings, boards, the palette and the rest do nothing
   // focus goes back to the opener first, so a sheet the command opens records that (not the hidden palette field) as its own opener
   closePalette();
   if (id.startsWith('theme.')) prefs.set({ theme: (theme = parseTheme(id.slice(6))) });
@@ -5477,6 +5658,7 @@ function run(id: string, trusted: boolean, event?: Event): void {
   else if (id === 'rules.open') settings.open('rules'); // #gui-rules-view: Settings › Permissions › Rules
   else if (id === 'local.setup') settings.open(LOCAL_SECTION); // #gui-local-model: section-focused
   else if (id === 'mcp.open') settings.open(MCP_SECTION); // #gui-mcp-servers: section-focused
+  else if (id === 'apps.open') settings.open(APPS_SECTION); // #gui-connected-apps: section-focused
   else if (id === 'files.review') { if (trusted) void openFileReview(focused); } // #gui-file-review (Luna D9 §6a)
   else if (id === 'tools.open') openTools(trusted); // #gui-capability-browser: the focused local session's drawer
   else if (id === 'slash.open') openSlash(trusted); // #gui-slash-menu: the focused session's "/" menu
@@ -5585,8 +5767,15 @@ function onAlwaysKey(e: KeyboardEvent): void {
 /* ── events (every write verb hangs off a user gesture, G-GUI-04) ── */
 function onCardPress(e: Event): void {
   const t = e.target as HTMLElement;
+  if (t.closest('#stack .card') && pressBegan(e) - stackMovedAt < CARD_ARM_MS) return; // #gui-connected-apps: the cards just moved
   const fold = t.closest('[data-always-fold]') as HTMLElement | null;
   if (fold) return setAlwaysFold(fold, fold.getAttribute('aria-expanded') !== 'true');
+  // #gui-connected-apps: the pairing card's own keys (never a data-decision: no generic path reaches them)
+  const ap = t.closest<HTMLElement>('.ca-pair [data-lm-act]');
+  if (ap) {
+    if (!e.isTrusted || ap.getAttribute('aria-disabled') === 'true' || pressBegan(e) - stackLaidOutAt < RELAYOUT_GUARD_MS) return;
+    return apps.press(ap.dataset.lmAct!, ap.dataset.lmValue ?? null, true);
+  }
   const askOpt = t.closest('.ask-picker [data-ask-opt], .ask-picker [data-ask-other]') as HTMLElement | null;
   if (askOpt) return onAskPress(e, askOpt); // #gui-ask-card
   const b = t.closest('[data-decision]') as HTMLElement | null;
@@ -5605,7 +5794,10 @@ function onCardPress(e: Event): void {
   // Luna D9 §7 (N9): the F8 line's Review opens the review view; it decides nothing on the card
   const fr = t.closest('[data-file-review]') as HTMLElement | null;
   if (fr && e.isTrusted) return void openFileReview(fr.dataset.fileReview || focused);
-  if (b && e.isTrusted) void decide(b.dataset.cardId!, b.dataset.decision!, b.closest('[data-card-id].card') as HTMLElement | null, b);
+  if (b && e.isTrusted) {
+    // a card being answered is in use while its request is out (decide counts it): see markAnswering
+    void decide(b.dataset.cardId!, b.dataset.decision!, b.closest('[data-card-id].card') as HTMLElement | null, b);
+  }
   const k = t.closest('[data-command]') as HTMLElement | null;
   if (k && e.isTrusted && BLOCK_SAFE_COMMANDS.has(k.dataset.command!)) run(k.dataset.command!, e.isTrusted);
   // #gui-loops: Read unfolds a loop-trust card; an alert opens its loop run or is dismissed; the slip raises a card
@@ -6012,7 +6204,18 @@ function wire(): void {
     onCard(e);
   });
   $('pinned').addEventListener('click', onCard);
+  // #session-window: Open in Gnomon (the card's one key that approves nothing) and the head's Stop; the press gate has
+  // already decided whether these clicks count
+  $('pinned').addEventListener('click', (e) => {
+    const om = swin && e.isTrusted ? (e.target as HTMLElement).closest<HTMLElement>('[data-open-main]') : null;
+    if (om) openMainWindow(om.dataset.cardId ?? null);
+  });
+  $('sw-stop').addEventListener('click', (e) => {
+    if (swin && e.isTrusted) void stopFromSheet(swin.hsid);
+  });
   $('stack').addEventListener('keydown', onAlwaysKey);
+  $('stack').addEventListener('keydown', (e) => void appsKey(e, (id) => apps.enter(id))); // #gui-connected-apps: no Enter accepts
+  watchStackPress();
   $('pinned').addEventListener('keydown', onAlwaysKey);
   // #gui-ask-card: the question card's keys, typed Other answers and the focused option's preview, in both zones
   for (const z of ['stack', 'pinned']) {
@@ -6026,10 +6229,16 @@ function wire(): void {
   // the text used to go to the agent as a message and cost a turn)
   $('composer-send').addEventListener('click', (e) => {
     const ta = $<HTMLTextAreaElement>('composer-text');
+    if (swin && blockedCommandOf(ta.value)) {
+      e.preventDefault(); // M1: a command the small window does not run is not a message either: the text stays
+      if (e.isTrusted) notice(COMMANDS_HERE, 'info', { source: 'slash' });
+      return;
+    }
     const bc = parseBoardCommand(ta.value);
     if (!bc) return;
     e.preventDefault(); // no submit: the command is not a message
     if (!e.isTrusted) return;
+    if (swin) return notice(BOARDS_HERE, 'info', { source: 'board' }); // M1: the text stays
     ta.value = '';
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     if (bc.cmd === 'board') boardDock.command(bc.arg, e, true); // typed, as with Enter (`command`)
@@ -6097,7 +6306,7 @@ function wire(): void {
   $('dictation-hold').addEventListener('click', () => dispatchDictation({ type: 'hold', hold: !dict.hold, now: Date.now() }));
   $('composer-text').addEventListener('keydown', (e) => {
     if (slashMenu?.key(e)) return; // #gui-slash-menu: ↑/↓, Enter and Esc belong to the open "/" menu
-    if (e.key === 'Tab' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    if (e.key === 'Tab' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !swin) {
       e.preventDefault(); // ⇧Tab cycles the run mode, as in Claude Code (§11.5)
       cycleMode(e.isTrusted);
       return;
@@ -6109,12 +6318,28 @@ function wire(): void {
       const bc = parseBoardCommand(ta.value);
       if (bc) {
         if (e.repeat || !e.isTrusted) return;
+        if (swin) return notice(BOARDS_HERE, 'info', { source: 'board' }); // M1: the text stays
         ta.value = '';
         ta.dispatchEvent(new Event('input', { bubbles: true }));
         return bc.cmd === 'board' ? boardDock.command(bc.arg, e) : openDimensions();
       }
+      if (swin && blockedCommandOf(ta.value)) {
+        if (!e.repeat && e.isTrusted) notice(COMMANDS_HERE, 'info', { source: 'slash' }); // M1: never sent as a message; the text stays
+        return;
+      }
       $<HTMLFormElement>('composer').requestSubmit();
     }
+  });
+  // W2: only what the person types counts (the page's own input events do not): the in-use facts of a show
+  // A2: the person typed since the press: a card landing (landOnCard) stops, and the focus stays where they put it
+  document.addEventListener('beforeinput', (e) => {
+    if (e.isTrusted) landTyped = true;
+  }, { capture: true });
+  $('composer-text').addEventListener('input', (e) => {
+    if (e.isTrusted) mainTyping = true;
+  });
+  $('composer-text').addEventListener('blur', () => {
+    mainTyping = false;
   });
   $('new-session').addEventListener('click', (e) => run('session.new', e.isTrusted));
   $('mode-btn').addEventListener('click', () => ($('mode-menu').hidden ? openModeMenu() : closeModeMenu()));
@@ -6403,6 +6628,272 @@ export function devRulesState(kind: string): void {
   settings.open('rules');
 }
 
+/* ── #session-window (design 4b, screen F): the small window is this page in session mode ─────────────────── */
+/**
+ * Session mode: the page is the small window of one session. The shell hides the parts the small window does not show
+ * (session-mode CSS), the focus is locked to that session (focus), and the openers do nothing (openPalette and the
+ * others). The page's own connection, store, feed, transcript and cards are the main app's. The small window's record
+ * (sessionStorage, one per tab) keeps the session and the opened-by-an-app mark across a reload.
+ */
+function enterSessionWindow(first: { hsid: string; openedAt: number; openedByApp: boolean }): void {
+  const shell = $('gnomon');
+  shell.classList.add('session-mode');
+  shell.dataset.swLive = 'false';
+  $('sw-strip').hidden = false;
+  $('sw-stop').hidden = false;
+  swin = mountSessionGate({
+    doc: document,
+    shell,
+    strip: $<HTMLButtonElement>('sw-strip'),
+    stripTitle: $('sw-strip-title'),
+    stripMeta: $('sw-strip-meta'),
+    stop: $('sw-stop'),
+    composer: $<HTMLTextAreaElement>('composer-text'),
+    say: $('toast-say'),
+    now: () => Date.now(),
+    titleOf: (hsid) => {
+      const s = store.sessions.get(hsid);
+      return s ? sessionTitle(s) : '';
+    },
+    first: { hsid: first.hsid, openedAt: first.openedAt, mark: { openedByApp: first.openedByApp, appWindowApprove: false }, appIdentifier: null, showWait: DEFAULT_SHOW_WAIT_MS },
+    connected: false,
+  });
+  sessionStorage.setItem(SESSION_RECORD_KEY, JSON.stringify({ window: 'session', hsid: first.hsid, openedAt: first.openedAt, openedByApp: first.openedByApp }));
+  focus(first.hsid);
+  swin.announce();
+}
+
+/** The session's ended state and the strip, from the store (the head paints this on every session change). */
+function paintSessionWindow(): void {
+  if (!swin) return;
+  const s = store.sessions.get(swin.hsid);
+  swin.setEnded(!!s && !isLiveState(s.state));
+}
+
+/**
+ * gui.show (design 2.8): validated, then answered. The window swaps to the new session only when it is not in use, and
+ * answers `shown` after the swap, or `in-use` when it did not move. The approving mark comes from the show; a reload
+ * keeps the narrowest (approving off) until a show says otherwise.
+ */
+function onGuiShow(c: GnomonClient, params: unknown): void {
+  const s = parseGuiShow(params);
+  if (!s) return;
+  if (!swin) return showMainWindow(c, s);
+  if (s.window !== 'small') return;
+  const next: SessionSwap = { hsid: s.hsid, openedAt: s.openedAt, mark: { openedByApp: true, appWindowApprove: s.appWindowApprove }, appIdentifier: s.app.identifier, showWait: s.showWait };
+  const plan = swin.planShow(s.hsid);
+  if (plan.swap) {
+    swin.swapped(next, s.keyboard);
+    sessionStorage.setItem(SESSION_RECORD_KEY, JSON.stringify(sessionRecordFor(s.hsid, s.openedAt)));
+    focus(s.hsid);
+  } else if (plan.answer === 'shown') {
+    // the same session, not in use (or the first show, which names the app): the whole show takes effect, no swap
+    swin.marked(next);
+    sessionStorage.setItem(SESSION_RECORD_KEY, JSON.stringify(sessionRecordFor(s.hsid, s.openedAt)));
+    void paintStack();
+  }
+  void c.call('log.append', { kind: 'request.app.window', payload: showAnswer(plan.answer, s.showId, s.hsid) }).catch(() => undefined);
+}
+
+/**
+ * gui.show for the main window (window 'main', the "Show opens the main window" setting). In use is the same rule: the
+ * person is in the window (focus in its work area), has a draft, and then nothing moves. Otherwise the window lands on
+ * the session and its wait is the show's. The strip and the card landing need fields the show does not carry (see the report).
+ */
+function showMainWindow(c: GnomonClient, s: GuiShow): void {
+  // in use: the person has used this window since the last shown answer (a press, a key, a wheel, or Open in Gnomon),
+  // the window has focus, and a strip that is still up is not yet passed
+  const active = document.hasFocus() && mainUsed && (!mainSwin || mainSwin.live());
+  const draft = $<HTMLTextAreaElement>('composer-text').value.trim() !== '';
+  const plan = planShow(focused, s.hsid, { active, draft, cardPressed: mainCardPressed, typing: mainTyping });
+  if (plan.swap) focus(s.hsid);
+  if (plan.answer === 'shown') {
+    mainUsed = false; // the next show finds the window in use only once the person has used it again
+    mainRaiseGuard.arm(Date.now(), s.showWait);
+    paintArmed();
+    showMainStrip(s);
+  }
+  void c.call('log.append', { kind: 'request.app.window', payload: showAnswer(plan.answer, s.showId, s.hsid) }).catch(() => undefined);
+}
+
+/** Open in Gnomon: the main window comes up on the small window's session (no showId: a request, not an answer). */
+function openMainWindow(cardId: string | null = null): void {
+  if (!swin || !client) return;
+  void client.call('log.append', { kind: 'request.app.window', payload: { op: 'open-main', hsid: swin.hsid, ...(cardId ? { cardId } : {}) } }).catch(() => undefined);
+}
+
+/**
+ * gui.open (the main window only, the person's own Open in Gnomon press): the session is focused, the card is focused
+ * (never its Allow), the wait is armed with the person's showWait, and the keys are held. It always lands: no in-use
+ * check. An unknown or answered card lands on the session only (the card is looked for for a moment, then given up).
+ */
+function onGuiOpen(params: unknown): void {
+  if (swin) return;
+  const o = parseGuiOpen(params);
+  if (!o) return;
+  // the person's own press always lands: an earlier show's strip is passed, the palette and Settings give way to the
+  // session, and the card is focused only when it can be seen (Settings that keeps unsaved rules stays open)
+  hideMainStrip();
+  mainUsed = true; // the person's own press: the window is in use
+  closePalette();
+  settings.close();
+  focus(o.hsid);
+  mainRaiseGuard.arm(Date.now(), showWaitNow());
+  paintArmed();
+  landTyped = false; // A2: typing counts from this press on
+  if (o.cardId && !settings.isOpen()) landOnCard(o.cardId, 40, o.hsid);
+}
+/** A2: a trusted edit (beforeinput) since the last press: the landing of that press stops (landingHolds). */
+let landTyped = false;
+function landOnCard(cardId: string, tries: number, hsid: string): void {
+  // F13 (A2): the landing stops once the person has moved on: another session is shown, or they typed since the press
+  if (!landingHolds(focused, hsid, landTyped)) return;
+  const card = document.querySelector<HTMLElement>(`#pinned [data-card-id="${CSS.escape(cardId)}"]`);
+  if (!card) {
+    if (tries > 0) setTimeout(() => landOnCard(cardId, tries - 1, hsid), 25); // the session's cards paint after the focus
+    return;
+  }
+  card.setAttribute('tabindex', '-1');
+  card.setAttribute('data-landed', ''); // its ring shows after a click too: the browser's :focus-visible does not (A4)
+  card.scrollIntoView({ block: 'center' });
+  card.focus({ preventScroll: true }); // the card itself, never its Allow
+  landedCardId = cardId;
+}
+/** The card Open in Gnomon landed on (until it is gone): a repaint that rebuilds it puts its focus back (landFocusOf). */
+let landedCardId: string | null = null;
+/** #session-window: when another card arrives and the stack repaints, the landed card keeps the focus, not the page body. */
+function landFocusOf(): (() => void) | null {
+  const a = document.activeElement as HTMLElement | null;
+  const id = landedCardId;
+  if (!a || id === null || a.dataset.cardId !== id || !a.closest('#pinned')) return null;
+  // after the arriving card's own focus (a microtask queued while the cards were built), so the landed card wins
+  return () =>
+    queueMicrotask(() => {
+      const card = document.querySelector<HTMLElement>(`#pinned [data-card-id="${CSS.escape(id)}"]`);
+      if (!card) return;
+      card.setAttribute('tabindex', '-1');
+      card.setAttribute('data-landed', '');
+      card.focus({ preventScroll: true });
+    });
+}
+
+/**
+ * The wrapper's raise hook (window.gnomonRaised, packages/gnomon-wrapper/src/session.rs): a raised small window runs its
+ * press wait again; a raised main window arms its R3 guard. Nothing else calls it, so a person working in Gnomon with no
+ * app show gets no wait. main.ts and the preview entry install it.
+ */
+export function windowRaised(d: unknown): void {
+  const w = (d as { window?: unknown } | null)?.window;
+  if (w === 'small') swin?.raised();
+  else if (w === 'main') {
+    mainRaiseGuard.arm(Date.now(), showWaitNow());
+    paintArmed();
+  }
+}
+
+/** The main window's own strip (screen F, "Show opens the main window"): the same component as the small window's. */
+let mainSwin: SessionGate | null = null;
+let mainCardPressed = false;
+let mainTyping = false;
+function showMainStrip(s: GuiShow): void {
+  const next: SessionSwap = { hsid: s.hsid, openedAt: s.openedAt, mark: { openedByApp: true, appWindowApprove: s.appWindowApprove }, appIdentifier: s.app.identifier, showWait: s.showWait };
+  if (mainSwin) {
+    mainSwin.swapped(next, s.keyboard);
+    return;
+  }
+  const shell = $('gnomon');
+  $('sw-strip').hidden = false;
+  mainSwin = mountSessionGate({
+    doc: document,
+    shell,
+    strip: $<HTMLButtonElement>('sw-strip'),
+    stripTitle: $('sw-strip-title'),
+    stripMeta: $('sw-strip-meta'),
+    stop: $('sw-stop'),
+    composer: $<HTMLTextAreaElement>('composer-text'),
+    say: $('toast-say'),
+    now: () => Date.now(),
+    titleOf: (hsid) => {
+      const st = store.sessions.get(hsid);
+      return st ? sessionTitle(st) : '';
+    },
+    first: next,
+    connected: true,
+    onPaint: paintArmed,
+  });
+  paintArmed(); // the gate painted before mainSwin was set: the held marks follow the strip now
+  mainSwin.announce();
+  if (s.keyboard) $('sw-strip').focus();
+}
+/** The strip is passed (the first press that counts) or the window is shown again: the gate lets go, the page's own marks come back. */
+function hideMainStrip(): void {
+  mainSwin?.release();
+  mainSwin = null;
+  $('sw-strip').hidden = true;
+  paintArmed();
+  paintChatHead(); // the composer's placeholder is the page's own again
+}
+
+/** The person's press wait (status.apps.settings, shared value; the default until the status says). */
+function showWaitNow(): number {
+  return showWaitOf(sharedValue({ st: appsStatusOf(status) }, 'showWait'));
+}
+
+/** a: the approving keys of the main window look held while its raise waits, while the cards settle after a move, and while the strip is up. */
+let armedEdge: ReturnType<typeof setTimeout> | null = null;
+function paintArmed(): void {
+  if (swin) return; // the small window's held marks belong to its gate (paint); this is the main window's raise and strip only
+  if (armedEdge !== null) clearTimeout(armedEdge);
+  armedEdge = null;
+  // the same predicate as the stack's press guard (onCardPress: a press on a card that just moved is held CARD_ARM_MS):
+  // the keys are held while the raise waits OR the cards are still settling, so the look and the refusal agree and the
+  // two waits do not stack. stackMovedAt is on the performance clock: epochOfPerf puts it on the Date.now() clock of the raise.
+  const now = Date.now();
+  const settled = epochOfPerf(stackMovedAt, now, performance.now()) + CARD_ARM_MS;
+  const raiseHeld = mainRaiseGuard.armed && (!mainRaiseGuard.counts(now) || now < settled);
+  const stripHeld = mainSwin !== null && !mainSwin.live(); // the gate's own look, drawn here too so the two never disagree
+  for (const el of document.querySelectorAll<HTMLElement>(HELD_KEYS)) markHeld(el, raiseHeld || stripHeld);
+  // a timer only for a wait that ends at a known instant (the strip's own edge comes from its gate)
+  if (raiseHeld) armedEdge = setTimeout(paintArmed, Math.max(0, Math.max(mainRaiseGuard.liveAt ?? 0, settled) - now));
+}
+
+/** M1: the commands the small window runs. Every other command (Settings, boards, the palette, the new session) does nothing there. */
+const sessionWindowRun = (id: string): boolean => id === 'composer.focus' || id.startsWith('theme.') || id.startsWith('motion.');
+/** M1: a board command typed in the small window keeps its text and says where it runs. */
+const BOARDS_HERE = 'Boards open in Gnomon’s own window.';
+/** M1: the small window's line for a command it does not run (the text stays; the command is not sent to the agent). */
+const COMMANDS_HERE = 'This command opens in Gnomon’s own window.';
+/** A composer text that is exactly one command of the menu, which the small window does not run. */
+function blockedCommandOf(text: string): boolean {
+  const m = /^\/([a-z][\w-]*)$/i.exec(text.trim());
+  return !!m && SLASH_COMMANDS.some((c) => c.name === m[1]!.toLowerCase() && !sessionWindowRun(c.id));
+}
+
+/**
+ * The one press policy of the page, for the capture gate (ui/session-window.ts installPressGate). The small window's
+ * gate decides in session mode; the main window's R3 guard decides otherwise, and does nothing until an app raised it.
+ */
+/** The main window is in use once the person has used it (a press, a key, a wheel, Open in Gnomon) since its last shown answer. */
+let mainUsed = false;
+function pressDecision(kind: PressKind, e: Event): boolean {
+  if (swin) return swin.decide(kind, e);
+  if (kind !== 'click') mainUsed = true;
+  // the main window's strip after a show, until it is passed: its press wakes the window, and every press and key waits for the wait
+  if (mainSwin && !mainSwin.live()) return mainSwin.decide(kind, e);
+  const now = Date.now();
+  let ok: boolean;
+  if (kind === 'pointerdown') ok = mainRaiseGuard.press(now, pressCountOf(e as PointerEvent));
+  else if (kind === 'key') ok = (e as KeyboardEvent).key === 'Tab' || mainRaiseGuard.counts(now);
+  else ok = (e as MouseEvent).detail > 0 || mainRaiseGuard.counts(now);
+  // the first press that counts passes the strip: a click after its pointerdown counted (once the click is delivered, so
+  // nothing moves under the pointer), or a key other than Tab (a shortcut is never refused by the strip)
+  if (ok && mainSwin && (kind === 'click' || (kind === 'key' && (e as KeyboardEvent).key !== 'Tab'))) {
+    const passing = mainSwin;
+    setTimeout(() => mainSwin === passing && hideMainStrip(), 0);
+  }
+  return ok;
+}
+
 export function main(raw?: string): void {
   const take = (globalThis as { gnomonTakeLaunch?: () => string }).gnomonTakeLaunch;
   const frag = parseLaunchFragment(raw ?? (take ? take() : ''));
@@ -6424,6 +6915,14 @@ export function main(raw?: string): void {
   paintSessions(); // the ACTIVE / PAST heads show before the first row arrives
   // #bare-entry: the folder hint is decoded here but applied by attach only after the token verified (Aegis M1)
   // TD-2026-10-19-063: the page that accepted an upgrade reloads once and reattaches with the single-use resume form
+  // #session-window: a launch with window=session is the small window; a reload of it has no launch and keeps its record
+  // (the mark survives), and stays in session mode whatever the connection does next
+  installPressGate(document, pressDecision);
+  // the wheel (a trackpad too) is a use of the main window, as a key is; a scrollbar drag and a text selection are pointer presses
+  document.addEventListener('wheel', () => { if (!swin) mainUsed = true; }, { capture: true, passive: true });
+  const swRec = frag ? null : readSessionRecord(sessionStorage.getItem(SESSION_RECORD_KEY));
+  if (frag?.window === 'session' && frag.hsid) enterSessionWindow({ hsid: frag.hsid, openedAt: Date.now(), openedByApp: true });
+  else if (swRec) enterSessionWindow({ hsid: swRec.hsid, openedAt: swRec.openedAt ?? Date.now(), openedByApp: swRec.openedByApp !== false });
   const resumed = frag ? (clearRestarting(sessionStorage), null) : takeRestart(sessionStorage);
   if (frag) void attach({ launchToken: frag.launchToken }, frag.kernelPublicKey, frag.cwd !== undefined ? cwdHintOf(frag.cwd) : null);
   else if (resumed) void attach({ resumeToken: resumed.resumeToken }, resumed.kernelPublicKey);

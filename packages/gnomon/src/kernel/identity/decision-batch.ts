@@ -40,8 +40,12 @@ export const ROW_TABLE_MIN_HELPER: Readonly<Record<string, string>> = Object.fre
   'kernel-custody': '1.11.1',
   // Aegis S1 H2: moving the helper's log anchor to another log with no genesis row
   'log.quarantine': '1.11.0',
+  // app key build design (section 1.3, 5 "Helper (2a)"): a pairing signs one gnomon-app-grant:v1 row; first in helper 1.13.0
+  'app-pair': '1.13.0',
 });
 export const LOG_QUARANTINE_SCHEMA = 'gnomon-log-quarantine:v1';
+/** app key build design (section 1.3): the root-signed grant a pairing writes (`app-pair` card, helper 1.13.0). */
+export const APP_GRANT_SCHEMA = 'gnomon-app-grant:v1';
 
 export const PRESENCE_MODE_SCHEMA = 'gnomon-presence-mode:v1';
 export const KERNEL_CERT_KEY_SCHEMA = 'gnomon-kernel-cert-key:v1';
@@ -61,7 +65,7 @@ export function presenceModeRowHash(rootMessage: Buffer): string {
 export const DECISION_BOUNDS = Object.freeze({ maxMessages: 10, maxApprovals: 2, maxRootRows: 8, maxMessageBytes: 65_536, maxBytes: 256 * 1024, maxLineChars: 1200, maxReasonChars: 160 });
 
 /** The card kinds that have a row table (C3). A root-class card's decision row names one of these. */
-export const ROW_TABLE_KINDS = Object.freeze(['install', 'uninstall', 'voice.enrol', 'mod.mcp.config', 'api-token', 'peer-pair', 'grant', 'loop-trust', 'local.config', 'permission', 'presence.mode', 'kernel-custody', 'log.quarantine'] as const);
+export const ROW_TABLE_KINDS = Object.freeze(['install', 'uninstall', 'voice.enrol', 'mod.mcp.config', 'api-token', 'peer-pair', 'grant', 'loop-trust', 'local.config', 'permission', 'presence.mode', 'kernel-custody', 'log.quarantine', 'app-pair'] as const);
 export type RowTableKind = (typeof ROW_TABLE_KINDS)[number];
 
 export interface DecisionRowV2 {
@@ -190,6 +194,66 @@ export function presenceModeRowRefusal(r: Row): string | null {
 }
 
 const LOG_ID = /^log:[0-9A-HJKMNP-TV-Z]{26}$/;
+/** an app grant row's log: a ULID, so its first character is 0 to 7 (the helper's pattern, AppIdentity.swift; Aegis N4) */
+const APP_GRANT_LOG_ID = /^log:[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
+const APP_ID = /^app:[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
+const TEAM_ID = /^[A-Z0-9]{10}$/;
+const APP_IDENTIFIER = /^[A-Za-z0-9.-]{1,128}$/;
+const APP_UNTIL = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{3})?Z$/;
+const APP_NAMES: readonly string[] = ['branch', 'project', 'title'];
+const APP_GRANT_FIELDS: readonly string[] = ['schemaVersion', 'appId', 'publicKey', 'binding', 'transport', 'scopes', 'names', 'until', 'cardId', 'createdAt', 'logId'];
+const APP_BINDING_FIELDS: readonly string[] = ['kind', 'teamId', 'identifier', 'profile'];
+
+/**
+ * app key build design (section 1.3; mirror of appGrantRowRefusal in Protocol.swift, AppIdentity.swift). The closed
+ * gnomon-app-grant:v1 row: its app id, the P-256 key (65 raw bytes, canonical base64), the verified code binding, the
+ * local transport, the scopes, the sorted names, the expiry and the log it was made on. null = allowed.
+ */
+export function appGrantRowRefusal(r: Row): string | null {
+  for (const k of Object.keys(r).sort()) if (!APP_GRANT_FIELDS.includes(k)) return `an app grant row never carries ${k.slice(0, 40)}`;
+  if (r.schemaVersion !== APP_GRANT_SCHEMA) return 'an app grant row is gnomon-app-grant:v1';
+  if (typeof r.appId !== 'string' || !APP_ID.test(r.appId)) return 'an app grant row names its app id app:<ULID>';
+  const pk = r.publicKey;
+  const raw = typeof pk === 'string' && pk.length === 88 && B64_STRICT.test(pk) ? Buffer.from(pk, 'base64') : null;
+  if (!raw || raw.length !== 65 || raw[0] !== 0x04 || raw.toString('base64') !== pk) return 'an app grant row names a P-256 X9.63 public key';
+  const b = r.binding;
+  if (!isObj(b)) return 'an app grant row names its code-signature binding';
+  for (const k of Object.keys(b).sort()) if (!APP_BINDING_FIELDS.includes(k)) return `an app grant binding never carries ${k.slice(0, 40)}`;
+  if (b.kind !== 'code-signature' || typeof b.teamId !== 'string' || !TEAM_ID.test(b.teamId) || typeof b.identifier !== 'string' || !APP_IDENTIFIER.test(b.identifier) || (b.profile !== 'developer-id' && b.profile !== 'development')) {
+    return 'an app grant binds a code signature: team, identifier and profile';
+  }
+  if (r.transport !== 'local') return "an app grant row's transport is local";
+  const sc = r.scopes;
+  const scopesOk = Array.isArray(sc) && ((sc.length === 1 && sc[0] === 'view') || (sc.length === 2 && sc[0] === 'show' && sc[1] === 'view'));
+  if (!scopesOk) return 'an app grant row\'s scopes are view, or show and view';
+  const nm = r.names;
+  if (!Array.isArray(nm) || !nm.every((x) => typeof x === 'string' && APP_NAMES.includes(x)) || new Set(nm).size !== nm.length || nm.some((x, i) => i > 0 && (nm[i - 1] as string) >= x)) {
+    return "an app grant row's names are a sorted subset of branch, project and title";
+  }
+  if (!(r.until === null || (typeof r.until === 'string' && APP_UNTIL.test(r.until)))) return "an app grant row's until is an ISO time or null";
+  if (typeof r.cardId !== 'string' || r.cardId.length === 0 || r.cardId.length > 128) return 'an app grant row names its card';
+  if (typeof r.createdAt !== 'string' || r.createdAt.length === 0 || r.createdAt.length > 64) return 'an app grant row names when it was made';
+  if (typeof r.logId !== 'string' || !APP_GRANT_LOG_ID.test(r.logId)) return 'an app grant row names its log';
+  return null;
+}
+
+/**
+ * The dialog line of a grant row (mirror of appGrantRowShown). It says what the app may do and when the grant ends, from
+ * the row itself: "connect app <identifier> (team <team>): see sessions with names, ask to show, until revoked".
+ */
+export function appGrantRowShown(r: Row): string | null {
+  const b = r.binding;
+  if (!isObj(b) || typeof b.identifier !== 'string' || typeof b.teamId !== 'string' || !Array.isArray(r.names) || !Array.isArray(r.scopes)) return null;
+  const names = r.names as string[];
+  const scopes = r.scopes as string[];
+  const seeing = names.length === 0 ? 'without names' : APP_NAMES.every((n) => names.includes(n)) ? 'with names' : `with names (${names.join(', ')})`;
+  const show = scopes.includes('show') ? 'ask to show' : 'cannot ask to show';
+  const until = typeof r.until === 'string' ? `until ${r.until}` : 'until revoked';
+  // a development build: other programs can control it, so the dialog says so before anything else
+  const kind = b.profile === 'development' ? 'development app' : 'app';
+  return `connect ${kind} ${b.identifier} (team ${b.teamId}): see sessions ${seeing}, ${show}, ${until}`;
+}
+
 /** helper 1.11.0 (Aegis S1 H2): the log.quarantine row (mirror of logQuarantineRowRefusal). null = allowed. */
 export function logQuarantineRowRefusal(r: Row): string | null {
   const e = onlyFields(r, ['schemaVersion', 'from', 'to', 'cardId', 'createdAt'], 'log quarantine');
@@ -210,7 +274,7 @@ export function logQuarantineRowRefusal(r: Row): string | null {
 export const CLICK_APPROVE_DOMAIN = 'gnomon:approve:v2\n';
 export const CLICK_KEY_PREFIX = 'click:';
 /** The root card kinds, named in the refusal text only (the rule is the allowlist below). */
-export const CLICK_ROOT_KINDS: readonly string[] = Object.freeze(['install', 'uninstall', 'voice.enrol', 'mod.mcp.config', 'api-token', 'peer-pair', 'grant', 'loop-trust', 'local.config', 'presence.mode', 'kernel-custody', 'log.quarantine', 'repin', 'root-grant']);
+export const CLICK_ROOT_KINDS: readonly string[] = Object.freeze(['install', 'uninstall', 'voice.enrol', 'mod.mcp.config', 'api-token', 'peer-pair', 'app-pair', 'grant', 'loop-trust', 'local.config', 'presence.mode', 'kernel-custody', 'log.quarantine', 'repin', 'root-grant']);
 /**
  * Aegis S2 M-3 (helper 1.11.1, ClickKey.swift clickApprovableKinds): the card kinds a click may approve, an ALLOWLIST.
  * A kind not listed (a root kind, voice-arm, a kind added later, a typo) is never a click. TD-2026-10-29-894: every
@@ -375,6 +439,10 @@ export function rowTableRefusal(cardKind: string, rows: readonly Row[]): string 
     case 'log.quarantine':
       if (kinds.length !== 1 || kinds[0] !== LOG_QUARANTINE_SCHEMA) return 'a log.quarantine signs exactly one gnomon-log-quarantine:v1 row';
       return logQuarantineRowRefusal(rows[0]!);
+    case 'app-pair':
+      // app key build design (section 1.3): a pairing signs exactly one gnomon-app-grant:v1 row, after a fresh presence
+      if (kinds.length !== 1 || kinds[0] !== APP_GRANT_SCHEMA) return 'an app pairing signs exactly one gnomon-app-grant:v1 row';
+      return appGrantRowRefusal(rows[0]!);
     case 'kernel-custody':
       // helper 1.11.0 (TD-2026-10-29-746): register the kernel-cert key, then seal the legacy kernel keys
       if (kinds.length !== 2 || kinds[0] !== KERNEL_CERT_KEY_SCHEMA || kinds[1] !== KERNEL_LEGACY_SCHEMA) return 'a kernel-custody signs a gnomon-kernel-cert-key:v1 row, then a gnomon-kernel-legacy:v2 row';
@@ -485,6 +553,8 @@ export function rowShown(r: Row, compactCaps: boolean): string | null {
       return localRowShown(r);
     case PRESENCE_MODE_SCHEMA:
       return s('mode') === null ? null : s('mode') === 'off' ? 'Touch ID OFF: every approval becomes a click (root actions keep Touch ID)' : 'Touch ID ON';
+    case APP_GRANT_SCHEMA:
+      return appGrantRowShown(r);
     case LOG_QUARANTINE_SCHEMA: {
       const f = r.from;
       if (!isObjRow(f) || typeof f.logId !== 'string' || typeof f.seq !== 'number' || !Number.isSafeInteger(f.seq) || f.seq < 0 || typeof f.hash !== 'string' || s('to') === null) return null;

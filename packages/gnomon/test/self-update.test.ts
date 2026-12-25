@@ -162,7 +162,7 @@ describe('the kernel upgrade card (daemon-stop{reason:upgrade})', () => {
 });
 
 describe('#gui-resume gate', () => {
-  const binding = { principal: 'p:local/founder', deviceId: 'dev-1', ns: 'local' };
+  const binding = { principal: 'p:local/founder', deviceId: 'dev-1', ns: 'local', openedByApp: false };
   const gate = (now: () => number, isHuman = (p: string, d: string) => p === binding.principal && d === binding.deviceId, ns = 'local') => {
     const token = mintResumeToken();
     const g = new ResumeGate({ record: resumeRecordOf(token, binding, 1_000), ns, isHumanDevice: isHuman, now });

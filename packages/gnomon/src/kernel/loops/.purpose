@@ -488,6 +488,13 @@ components:
       (loop.round{evidenceHash} folded in the ledger, reset by a thrash
       end); only endpoints marked `loops: true` in the root-signed local
       config serve loops (the runner refuses at start otherwise).
+    shutdown-drain: >-
+      Shutdown (Kernel 5, Kernel 8; test/loops-close-shutdown.test.ts, test/loop-runner.test.ts). close() aborts every run
+      (abortAll) and writes no row itself. Each aborted run still writes its end row while the log is open; the daemon waits
+      for that with settled(), bounded by LOOPS_DRAIN_MS (2 s, wire.ts, a constant). drained() then seals the loops: a late
+      append is refused and never reaches the closing log. A run whose check ignores its abort is cut off at the bound: its
+      end row is refused, and the next boot's recover() closes the run daemon-restart. The drain sits in its own try after
+      loops.close() in lifecycle/daemon.ts, so a close that threw still gets the seal.
     path: src/kernel/loops/runner.ts
     type: module
     tags: [gnomon, loops, paradigm-8, security]
@@ -498,6 +505,7 @@ components:
       - test/loop-runner-darwin.test.ts
       - test/loop-model.test.ts
       - test/loop-model-e2e.test.ts
+      - test/loops-close-shutdown.test.ts
     anchors:
       - packages/gnomon/src/kernel/loops/runner.ts
       - packages/gnomon/src/kernel/loops/model-node.ts

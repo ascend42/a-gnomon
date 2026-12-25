@@ -1,0 +1,45 @@
+id: TD-2026-12-25-301
+timestamp: '2026-12-25T07:11:35.525Z'
+title: 'Leaves and the app key: the design is chosen, and every default can be changed'
+decision: >-
+  Founder, 2026-12-25: "yes to all and remmeber things can have defaults but are never immutable". Chosen: leaves live
+  in Gnomon's own store and useful ones are kept automatically (option A of
+  .paradigm/research/gnomon-sharing/arky-design-2026-12-25.md with its amendments). (1) Several references is the aim;
+  one honest reference is accepted and marked "one reference". (2) Leaves outlive their session, up to 14 days, and
+  cleanup keeps useful ones without asking. (3) Two repos are linked once, one click per direction. (4) The comparison
+  of fresh sessions with nothing extra, with lore and git, and with leaves runs first; if leaves do not clearly beat
+  lore and git, only the app key is built. (5) Gnomon refuses raw peer text to a Claude session now. Rule for all of
+  it: lifetimes, limits, keeping rules, link behaviour and the like are defaults a person can change, globally and per
+  repo, never fixed values in code. Read by Claude: this is about settings; it does not reopen TD-2026-12-23-792
+  (context, never commands), and a sent leaf is still corrected by a new leaf, so the history stays honest.
+rationale: Founder ruling after analysis by Aegis, Loid and Arky. Extends TD-2026-12-23-954.
+participants:
+  - id: ascend
+    role: human
+    stance: proposed
+  - id: arky
+    role: agent
+    stance: supported
+  - id: aegis
+    role: agent
+    stance: supported
+  - id: loid
+    role: agent
+    stance: supported
+  - id: claude
+    role: agent
+    stance: supported
+alternatives_considered:
+  - option: Leaves only while sessions are open
+    rejected_because: Sessions rarely overlap (about 2% of active windows).
+  - option: Straight into repo files or lore
+    rejected_because: Clutters repos and makes throwaway leaves permanent.
+symbols_affected:
+  - '#repo-room'
+  - '#peer-link'
+status: active
+tags:
+  - linked-sessions
+  - app-key
+  - founder-ruling
+  - defaults

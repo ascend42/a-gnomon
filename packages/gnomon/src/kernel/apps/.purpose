@@ -1,0 +1,216 @@
+version: 1.0.0
+description: 'The paired-app link on the kernel side (#app-link, step 2c): the grant, settings and pairing books, pure and folded from the kernel log.'
+components:
+  app-view:
+    description: '#app-view (design 2.7, step 2d; view.ts). The session list a paired app receives. Pure: the live rows, the app''s settings (app-wide values and a per-repo answer) and the clock in; snapshot, then one change per batch (base, rev, set, gone), or reset when a list-shaping value moved for a repo the app sees now or saw in its last view. build() is the one projection: sessions of another owner and ended ones past their repo''s endedKeep are left out entirely; repo-hidden, loop, removed and over-limit sessions are held (appViewAnswer gives the reason). appViewAnswer is the human''s request.app.view answer from the same projection, pure, touching no connection''s state. The project label is the repo folder''s name, the branch is read from HEAD (BranchReader, a 1 s cache) for visible sessions of a repo that sends it. Output carries no hsid, path, card, model or error text; a title only from a typed name.'
+    tests:
+      - packages/gnomon/test/app-view.test.ts
+      - packages/gnomon/test/session-view-rows.test.ts
+      - packages/gnomon/test/session-view-rows-local.test.ts
+    file: packages/gnomon/src/kernel/apps/view.ts
+    traps:
+      - The title is sent only from the typed name (SessionNames.nameOf); the GUI's derived title must never reach it.
+      - A change to a hidden, foreign or expired session must produce no output, no rev bump and no truncated change. Filtering comes before rev, truncated and the limit.
+      - A reset is owed only for a repo that has a session in view now or in the app's last view; a setting change on a repo with none sends nothing.
+      - resolve() answers only for the sessions in the last build; the show path must call snapshot or next on the tick first.
+      - sessions[] order is sent: it reveals state and the time the state began, and the alias breaks ties.
+      - appViewAnswer must never call next or snapshot on a live connection's AppView; it builds its own result.
+      - An ended row is dropped once the wall clock says its keep period has passed; a clock set back does not drop it at the step (that made the list flicker), it is kept until the clock reaches its stamp plus the keep period (Kernel 7). Only the wall clock is used here: the log stamps are wall times.
+  app-alias:
+    description: '#app-alias (design 2.7, step 2d; alias.ts). HMAC-SHA256 over a length-prefixed domain, kind, team, identifier and real id: ''s_'' plus 26 base32 characters for a session, ''p_'' for a project. The key is 32 random bytes in <home>/keys/app-alias.key, 0600 inside the 0700 keys directory, created once by linking a temp file (never replaced); a wrong mode, owner or size is refused.'
+    tests:
+      - packages/gnomon/test/app-alias.test.ts
+    file: packages/gnomon/src/kernel/apps/alias.ts
+    traps:
+      - Deleting or regenerating the alias key changes every alias for every app; never regenerate it silently.
+      - Two apps with different team or identifier get different aliases for the same session; a restart with the same key gives the same ones.
+  app-link:
+    description: '#app-link (design app-key-design 1.3, 2.6, 2.9, 3; step 2c). The kernel''s pure books for a paired local app, folded from the kernel log, with no sockets, no crypto and no clock of their own. grants.ts: the paired apps. A grant.app counts only as a kernel-key row from the kernel principal whose root signature covers exactly the grant (schemaVersion included) and whose logId is this log. The first valid grant per app counts, each card once; a revoke is final whatever the row order; only the newest grant per team and identifier is live (the higher log position, so a row that lands late does not take over); expiry uses the later of the clock and the log. known(appId) gives the public key of ANY validly signed grant for this log, whatever its state, as a different type (KnownAppKey) that grants nothing. A revoke ends in memory, tells listeners, is saved to the pending-revoke store BEFORE its append (a failed save never blocks it), then writes and retries; the landed row clears the store; a revoke still pending at a stop is honoured at the next start, before anything is served (resumePending writes it). revoke-store.ts is that store: <home>/app-pending-revokes.json, 0600, atomic. endUndelivered(appId) (step 3, Aegis finding 3/4): a grant whose append reported failure may have landed, so its app is ended in memory as not-delivered, by null, and saved to the store; it writes no row now, and resumePending writes it at the next start, before the socket opens. The book accepts an appId it does not know. settings.ts: one whole object per scope. A trusted (kernel-key) row replaces the values and restores its optional caps. An untrusted row adds CAPS only: narrowing values combined with the scope''s result, never its own value, ignoring null. Access settings take the narrower of app and repo, each falling back to global (R2); connect alone is capped by global off. Choices take the most specific value; the grant ceiling clamps names and show settings. widens() is judged per key the change touches, a clear at scope all against the DEFAULT. plan() carries untouched caps in the row''s caps, never in values. A narrowing at scope all clears the app and repo values it leaves wider, unless keepWider; the global row goes first, then the clears, and plan() returns rows in that order plus the cleared scopes. Each setting''s class is read from the contract''s APP_SETTINGS rows. forRepo and forApp are the view''s answers, cached per revision. pairing.ts: one window at a time. answerHello spends a try and issues one ticket; busy, closed and app-limit spend nothing; one ticket in flight, freed by drop, admit or its sign-in time; withdraw ends a card and keeps the window; the window ends tries only when no card and no ticket holds it. The card detail is the contract''s closed set; the app''s key and appId bind to the card through the signed grant row. open() normalises an until to UTC ISO.'
+    tests:
+      - packages/gnomon/test/app-link-grants.test.ts
+      - packages/gnomon/test/app-link-settings.test.ts
+      - packages/gnomon/test/app-link-pairing.test.ts
+      - packages/gnomon/test/app-link-revoke-store.test.ts
+      - packages/gnomon/test/app-link-doors.test.ts
+    traps:
+      - A grant row's root signature covers the whole row including schemaVersion; a row built without it fails the helper mirror (appGrantRowRefusal) and the contract.
+      - known(appId) grants nothing: never read it as a live grant. Its type is KnownAppKey, not AppGrant, and it has no state.
+      - A pending revoke is written to the store at once when its append fails, and honoured at the next start before any grant is folded. Wiring must call resumePending once the log is open, and when storeDamaged() is true it must tell the person before it serves.
+      - A caps-only untrusted narrowing row is combined with the scope's result at every read. A trusted row replaces the values and restores its caps; plan() carries every capped key the change does not touch in the row's caps, so writing one key never loosens another.
+      - A clear at scope all is judged against the default, not the stored global value. For every key and scope the clear is judged in app-link-settings.test.ts.
+      - Clears at scope all come after the global row, never before: a clear falls back to the old global value, which can be wider than a kept app value, so clearing first could widen for a moment.
+      - A pair hello spends its try when answered, before the server ephemeral is sent. Busy and refusals spend nothing, and a busy answer never ends a window that holds a card or a ticket.
+      - A stalled hello is freed by its sign-in time (signinMs), not by the window, so a stall blocks others for at most tries x signinMs.
+      - connect is the only access setting a global value caps: an app's own on never beats a global off. The other access settings fall back to global (R2).
+      - A revoke whose append reports failure may still have landed; the landed row clears revokePending and the retry writes nothing.
+      - A grant whose append reports failure may have landed; the kernel log commits a critical row before it rejects ENGINE anchor-failed (test/kernel-log.test.ts proves it). Call endUndelivered(appId) and the revoke is not-delivered with by null, never human. The next start writes that row before the socket opens; a grant that did not land gets an app.revoked row for an app that was never granted, which is accurate.
+      - pairLife has no `never`; its only non-day value is until-disconnected, which reads as no end.
+      - The app's public key and appId are not in the card detail. They bind to the card through the grant row the root signs, which step 3 must put into the card's prepared rows.
+  app-channel:
+    description: '#app-channel (design 2.2, 2.3, 2.4, 2.5, R5; channel.ts). The handshake and the encrypted frames of gnomon-app:v1 as a pure state machine. AppServer is Gnomon''s side (answer(hello), accept(step, keyFor)); AppClient is the app''s side (hello(), respond(result), pin, pairingCode, channel). AppChannel seals and opens frames with counters, line and frame limits and a byte limit; it stays closed to seal and open until confirmCheckB() after the socket''s check B. Uses node:crypto and the contracts'' layouts only; no sockets, grants, clock or logging: the caller passes now. Secrets are # private fields, and the ECDH key is dropped after use. The npm package @a-company/gnomon-app bundles this same file.'
+    tests:
+      - packages/gnomon/test/app-channel.test.ts
+      - packages/gnomon-app/test/gnomon-app.test.ts
+      - packages/gnomon-app/test/pack.test.ts
+    file: packages/gnomon/src/kernel/apps/channel.ts
+    traps:
+      - 'Any failure closes the object: a closed channel, or a single-use AppServer or AppClient, must be replaced and never reused. AppClient is one connection: hello and respond refuse a second call.'
+      - accept() returns a channel that seals and opens nothing until confirmCheckB(); call it only after check B passes, and send step 4 only after that.
+      - 'Layouts come from the contracts. A layout change moves the vectors: regenerate them with packages/gnomon-app/scripts/make-vectors.ts and keep the Swift side in step.'
+      - 'Ed25519 signing may be randomised by the implementation (CryptoKit is): verify rather than compare a serverSig.'
+      - A development identity (no certificate) is refused unless the app opts in with allowKernelPin; a release app never opts in.
+      - 'The canonical base64 rule is decode, encode, compare on Node''s codec. Do not replace it with a regex: the contracts'' version is far slower on a 4 MiB line (it checks one character at a time).'
+    checks:
+      - packages/gnomon/test/app-channel.test.ts
+      - packages/gnomon-app/test/gnomon-app.test.ts
+      - swift test in packages/gnomon-app/swift
+  app-protocol:
+    description: '#app-protocol (design 2.1, 2.2; contracts APP_PROTOCOL_DESCRIPTOR.transport; protocol.ts). The messages of gnomon-app:v1 as JSON-RPC 2.0 objects, one per line, every line before and inside encryption, tagged "rpc": "gnomon-app:v1". encodeRequest (app), encodeResult, encodeError and encodeNotification (Gnomon) write only closed keys and values, within 16 KiB toward Gnomon and 4 MiB toward the app; parseRequest is the kernel''s strict reading of an app''s line; parseFromGnomon is the app''s tolerant reading (extra fields ignored). Pure: no sockets, clock or logging. Method names chosen here: hello, auth, pair, view, show; notifications paired, pair.ended, view.changed, view.reset, bye, not-paired; error code -32000 with the contract''s code in message and data.code.'
+    tests:
+      - packages/gnomon/test/app-protocol.test.ts
+      - packages/gnomon-app/test/gnomon-app.test.ts
+    file: packages/gnomon/src/kernel/apps/protocol.ts
+    traps:
+      - parseRequest refuses unknown keys, unknown methods, a wrong tag, a bad value and a line over 16 KiB; keep it strict. The app's reader must stay tolerant of extra fields.
+      - The encoders refuse what they are not allowed to write, so an unclosed object never reaches the socket. A new field needs the contracts first, then these key lists.
+      - Method and notification names are this file's choice (the contracts name payloads, not methods); a rename moves the fixtures, the replay and the README.
+      - 'The declarations of this file must not reference the contracts package (no typeof of contract constants): the published types import nothing.'
+    checks:
+      - packages/gnomon/test/app-protocol.test.ts
+      - packages/gnomon-app/test/gnomon-app.test.ts
+  app-socket:
+    description: '#app-socket (design 2.1, 2.2, 2.6, 2.9; security rules for 2e; step 2e). The app socket, `<home>/app.sock`, and its connections. socket.ts: AppSocket.listen binds like listenSocket (private name under umask 0177, chmod 0600, read back, published by link(); a permanent error listener after listen). Two pools: the handshake pool (before step 4) capped at appsMax x connsPerApp, and the open pool (after step 4) capped at appsMax x connsPerApp with connsPerApp per app; when the handshake pool is full, the oldest stranger (no valid hello) is ended, then the oldest refused connection, else the newcomer is destroyed. At most limits.refusedConnections refused connections; connsPerApp handshakes per team and identifier after check A; limits.runningChecks check children being verified or running; limits.hellosPerSecond valid hellos per second, each over the cap answered UNAVAILABLE busy before any spawn. Accepted on a same-user socket: a flood of valid hellos can keep new sign-ins at busy, while signed-in apps are unaffected (the caps are global and the socket is the same user''s). Shows are counted per app against showRate per window across its connections. refresh() re-checks open connections (grant, connect, development, and a pair card the window no longer names: its status names another card or none, and its last ending is not connected for this card''s app). onRevoke ends an app''s open connections (bye revoked). notifyPaired and notifyPairEnded deliver a card decision. stop(why) sends bye stopping or restarting, resolves within limits.flushMs, and returns the same promise on a second call. connection.ts: AppConnection, one accepted stream from hello to end. The check child is verified (AppCheck.startAsync) before check A is asked; a start can be aborted, and a start that resolves after the close is closed there. A refused auth connection still runs step 3 (security rule 2), with limits.refusedStepMs at most. Show: stillAllowed first, then the show count, then the slot or the run; app.shown is recorded once when the show completes, whatever the connection did meanwhile. Bounded: one held show, answered in-use after limits.heldShowMs; a peer with bytes waiting and no progress for limits.unreadMs is dropped; a view is answered at most once per pace interval, and the tick runs at least once a second (TICK_MAX_MS) so the unread and held-show limits are not delayed by a long pace. Every outside effect is injected through AppConnectionDeps; the named limits are APP_SOCKET_LIMITS (overridable by AppSocketOptions.limits). Nothing here logs.'
+    tests:
+      - packages/gnomon/test/app-socket.test.ts
+      - packages/gnomon/test/app-socket-stream.test.ts
+      - packages/gnomon/test/app-socket-limits.test.ts
+      - packages/gnomon/test/app-socket-clock.test.ts
+      - packages/gnomon/test/app-socket-verify.test.ts
+    file: packages/gnomon/src/kernel/apps/socket.ts
+    traps:
+      - 'A check child is verified before check A is asked: the start resolves only after the verification passes, and a failure, an abort or a timeout ends the child (SIGKILL) and answers unavailable. A child that has already exited is answered unavailable exited. Do not ask check A from anywhere that has not seen the start resolve ok.'
+      - 'Every spawn of the app check attaches an error listener straight after the spawn, before any early return: a failed spawn emits its error on the next tick, and with no listener that is an uncaught error.'
+      - A start that resolves after its connection closed is closed there, once; the connection's guard would otherwise return first and leave the child running.
+      - A refused auth connection still runs step 3 (security rule 2) but holds a slot for limits.refusedStepMs at most, and at most limits.refusedConnections such connections exist; past that the oldest is ended.
+      - The handshake pool and the open pool are counted separately. A stranger (no valid hello) is ended before a connection that sent a hello; a newcomer past the cap is destroyed only when no stranger or refused connection can make room.
+      - showRate is counted per app across its connections, every show, before the view is built; the rate check runs after the connection's own stillAllowed check.
+      - app.shown is recorded when the show completes, outside the connection's guard, once; a disconnect or a revoke during the show does not lose it, but it sends no answer.
+      - A pair card is kept on refresh only while the window names it (status cardId) or reports it connected for its own app; a missed ending ends the card as expired.
+      - 'A clock that goes back is never a reason to hold: a view counts as due, and the unread, held-show and hello-rate timers restart rather than fire or drop.'
+      - 'A sign-in forgets the app''s first requirement failure (RequirementWatch.forget, Aegis N1): a failure days later is a first one again, and only a repeat more than five minutes after that first failure is recorded wrong-program.'
+      - 'The client ends the handshake with a signer that answers with a Promise or with no bytes as sign-failed (channel.ts, Kit minor): an empty signature is never sent.'
+      - busyAttempts(now) is true for APP_BUSY_HOLD_MS after the hello cap last refused a valid hello (status.apps.busy reads it). A clock that goes back ends the hold; it never extends it.
+      - refresh() also pumps each open auth connection's view (at the pace, and only when the socket is ready): a change reaches the app on refresh, not only on the tick.
+      - stop() may end a backed-up peer after limits.flushMs; the wait is bounded by that, and a second call returns the same promise.
+      - Every limit is a named constant (APP_SOCKET_LIMITS) overridable through AppSocketOptions.limits; the per-app caps are the settings book's (connsPerApp, appsMax, showRate, signinTime, devBuilds).
+      - connection.ts (@symbol #app-socket) takes its check as an injected AppCheckStarter. The daemon passes the signed check child (AppCheck.startAsync with the helper pin read now, appHelper.helperPinNow), or in tests DaemonSeams.appStartCheck (lifecycle/daemon.ts), never a production option.
+  app-host:
+    description: '#app-host (step 3, wiring; link.ts). Owns the paired-app books, the app socket and the certificate for the running kernel. boot() folds the log''s app rows in log order, honours pending revokes (resumePending) and reports a damaged store before the socket can open; the socket is open only while a live grant, a pairing window or the revoke grace (APP_REVOKE_GRACE_MS) holds, with grant-end and window-end timers; syncs are serialised; stop(why) ends the socket first, then retries pending revokes. onEvent never throws; app.connected follows recordConnections and is written once per build and run; app.refused at most once a minute per app (APP_REFUSED_ROW_GAP_MS); app.shown follows recordShow. requestRevoke is the narrowing request: no password, unknown ids are not-found. Pairing (openPairing, closePairing; the card''s accept, reject and abandon through pair-card.ts) and settings (changeSettings) are wired here, served by requests.ts. The window mark is wired: the launch and resume marks, the show class, and request.app.notice (noticeChecked ends the damaged mark, no row). #accept throws on a refused commit or a failed append, so the card never reads accepted (approval.effect.failed). A connection that leaves while its grant row is written ends that grant not-delivered (by null) and the window failed (lastPairing failed).'
+    tests:
+      - packages/gnomon/test/app-host-boot.test.ts
+      - packages/gnomon/test/app-host-view.test.ts
+      - packages/gnomon/test/app-view-e2e.test.ts
+      - packages/gnomon/test/app-pairing-link.test.ts
+    file: packages/gnomon/src/kernel/apps/link.ts
+    traps:
+      - wanted() is true while an accept runs (between the commit and the grant row): the socket stays open for the write (Aegis finding 7). The window is already ended at the commit, so this is the only thing that keeps it open.
+      - A connection that is gone when the grant row lands is revoked not-delivered, by null, and the window reads failed; the person did not revoke it, so never write human there.
+      - status() adds busy (attempts, while the socket's hello cap has refused within APP_BUSY_HOLD_MS) and notice (revokes-damaged, while the pending-revoke store is damaged). Both are absent otherwise: never send an empty value.
+      - viewChanged() coalesces session-row changes into one socket refresh APP_VIEW_COALESCE_MS later; with no socket open it does nothing. The view's own tick is the backstop, so a missed call is late, never lost.
+      - The socket opens at boot only from folded rows: a revoke row or a pending revoke at boot keeps the grant out of the live set, so boot must fold before listen.
+      - The grace after a revoke is measured on the host clock; a frozen clock keeps the socket open until it moves.
+      - app.connected is deduplicated per app and build for one kernel run; it is not a count of connections.
+      - A failed listen while the socket is wanted is retried with no try limit: 1 s, doubling to 60 s, then every 60 s (Kernel 1). One retry waits at a time; another failed try replaces it (Aegis R16). Status says not-listening meanwhile; a pairing that finds it refreshes the socket once before it is refused app-unavailable.
+      - A grant whose connection is gone at the commit, and that the book does not hold (its row was refused by the fold), is ended by endUndelivered: its revoke is kept for the next start, so the grant cannot come back live then (Kernel 1 / the not-live branch of #acceptRun).
+  app-pair:
+    description: '#app-pair (app key design 1.1, 2.6; step 3; pair-card.ts). The app-pair card a pairing raises on the approval broker root path: accept is root class, so one password signs the decision and the exact grant row together (prepare holds the home''s root decision lock). The hashed detail is the contract''s closed set plus rootRows (the grant row without createdAt) and rootDecisions (added by the broker). Reject and the abandon of an accept that never reached its effect are the other outcomes; the host decides what each ends.'
+    file: packages/gnomon/src/kernel/apps/pair-card.ts
+    tests:
+      - packages/gnomon/test/app-pairing-link.test.ts
+    traps:
+      - The accept row is the grantToSign row; rootRows must equal intentOf of it (the broker refuses any other), so createdAt stays out of rootRows and in the signed row.
+      - The six-digit code is a comparison value: it is in the card lines and the hashed detail, and so in the broker's approval.request row (the logged proof of what was approved). Codes stay out of every other row, event, notice and error.
+      - A cancelled or wrong password, or a refused prepare, leaves the card pending and the window open: only the lock is released. Only a raise that failed or an accept with no row signature abandons the pairing.
+  app-requests:
+    description: '#app-requests (app key design 1.3, 1.4, 2.6, 3; step 3; requests.ts). The human''s request.app.pair (open widens: only from Gnomon''s own window; close needs no password) and request.app.settings (plan, then the host appends each row in order). Refusals keep the contract''s codes; nothing here reads a row, a card or a key.'
+    file: packages/gnomon/src/kernel/apps/requests.ts
+    tests:
+      - packages/gnomon/test/app-pairing-link.test.ts
+      - packages/gnomon/test/socket-abi.test.ts
+      - packages/gnomon/test/app-notice-ask.test.ts
+    traps:
+      - Opening pairing and any widening use appWindowMayWiden on the caller's facts (window-facts.ts) and nothing else; a development home's plain gui rule is not in this file.
+      - request.app.notice{seen: revokes-damaged} answers {} and writes no row; it only ends the damaged mark (AppHost.noticeChecked). Any other seen value, or any other key, is bad-params. The window gate refuses it for a page an app opened (window-gate.ts WINDOW_REFUSED_KINDS), before this file is reached.
+      - status.apps.settings is the page's only source for a setting's value in force, so AppSettingsBook.scopes() carries each scope's values and caps, not only its rev. The daemon rig (test/app-daemon-fixtures.ts, apps()) holds every status it reads to the contract.
+      - Two settings requests are serialised by the host: one plan and its appends finish before the next plan reads the book.
+      - A settings row that cannot be written after earlier rows landed is refused ENGINE settings-write-failed with saved and partial: those rows stay in the log.
+      - Closing a window needs no password and no window check: it only narrows.
+      - A pairing that passed the window gate and the argument checks, and finds status not-listening, refreshes the socket and reads the status again; app-unavailable is refused only if the listen still fails (Kernel 1).
+  app-server-sign:
+    description: '#app-server-sign (step 3; server-identity.ts). The kernel''s signature over the app handshake: the kernel key''s appServer domain, whose line is the first line of the signed text, so the signed bytes are exactly that text. Anything that begins with another line is refused, and no other key class may sign it.'
+    tests:
+      - packages/gnomon/test/app-server-signature.test.ts
+      - packages/gnomon/test/app-host-handshake.test.ts
+    file: packages/gnomon/src/kernel/apps/server-identity.ts
+  app-link-certificate:
+    description: '#app-link-certificate (step 3, Aegis rule 8; certificate.ts). Holds the kernel certificate for the app socket in memory: renewal when less than 6 hours is left, at most one try per 30 minutes while a certificate is held and one a minute once none is held or the held one has ended (chosen by what is left), a check after sleep (a gap over two check periods), and no use past the certificate''s own signed expiresAt. Pure apart from the injected clock, timer and fetch.'
+    tests:
+      - packages/gnomon/test/app-link-certificate.test.ts
+    file: packages/gnomon/src/kernel/apps/certificate.ts
+    traps:
+      - The expiry comes from the signed bytes, never from the helper's reply or the local clock.
+      - The next check is scheduled before a renewal starts, so the timing does not depend on helper latency.
+      - The try gap is chosen by what is left (left <= 0 takes the one-minute gap): an expired certificate stays in #current, and a 30-minute gap there would leave the link off for half an hour after a wake (Kernel 3).
+  app-window-gate:
+    description: '#app-window-gate (design 2.8, last bullet; window-gate.ts). The one gate the dispatcher runs, after the matrix check and before any route, for every gui call whose connection is marked opened by an app (an absent mark counts as opened by an app). An allowlist: reads (status, log.read, ref.resolve); session.send and session.stop only for the session the window shows (the router''s binding); approve for a non-approving decision on any card, and for an approving one only when the app''s appWindowApprove is on now and the card is in the window''s session; request.app.window; request.app.revoke; request.app.pair with op close. Everything else is app-window: every other verb, every other request kind, settings, pair open. Verbs and request kinds that are not classified here are refused; the walk test fails on any registered verb or request kind that is not written in the tables.'
+    file: packages/gnomon/src/kernel/apps/window-gate.ts
+    tests:
+      - packages/gnomon/test/app-window-gate.test.ts
+      - packages/gnomon/test/app-window-prompt-gone.test.ts
+    traps:
+      - 'A new verb or request kind is refused for a page an app opened until it is written in WINDOW_VERB_RULES, WINDOW_KIND_RULES or WINDOW_REFUSED_KINDS; the walk test fails on it.'
+      - 'The gate reads the binding from the router. A page with no binding (resumed, or closed) sends and stops nothing and approves nothing.'
+      - 'request.app.notice is in WINDOW_REFUSED_KINDS: a page an app opened is refused app-window for it, and it reaches no port.'
+      - 'An approval that waits on the password prompt is read again through this gate when the prompt ends (dispatch.ts isLive runs windowStillAllows): a window that lost its right refuses gone and decides nothing (test/app-window-prompt-gone.test.ts).'
+  app-show:
+    description: '#app-show (design 2.8, 4b; show.ts). The show of one session to a paired app, and Gnomon''s "Open in Gnomon" press. ShowRouter is one per kernel run. show(grant, hsid) checks the password prompt, the live grant, appShow and that the session is still in the app''s view, again just before the window opens and again just before the raise. It asks a page: a small window (the wrapper''s show line, with a fresh launch only when the window has no live page, not open or its page gone, so the wrapper replaces that page; a window with a connected page never gets a launch; the page is told gui.show when it connects) or Gnomon''s main window (the main page is told gui.show). A page answers request.app.window shown or in-use; only the page the show went to may answer, once. shown raises the window (raise line); the wrapper''s raised line answers ok or not. Every show ends within SHOW_OPEN_WINDOW_MS, SHOW_PAGE_ANSWER_MS or SHOW_RAISE_ANSWER_MS with one outcome. open-main (from the app''s own small window, for the session it shows) sends gui.open to the main page and raises main with the keyboard; a press with no main page is held OPEN_MAIN_HOLD_MS for one to connect. The raise is the wrapper''s: nothing here touches a window. A wrapper going away ends every pending show with no-window.'
+    file: packages/gnomon/src/kernel/apps/show.ts
+    tests:
+      - packages/gnomon/test/app-show.test.ts
+      - packages/gnomon/test/app-window-e2e.test.ts
+    traps:
+      - 'The wrapper launch for a small window is minted with the opened-by-app mark, never with appBound: a page that is app-bound would be taken for Gnomon''s own window and could widen.'
+      - 'A show line carries launch fields only when the small window has no live page (not open, or its page is gone): the wrapper replaces an open window only on a launch, and the window state comes from the wrapper''s own window line.'
+      - 'A show is counted once, by the connection, against showRate; the router re-checks the password prompt, the grant, appShow and visibility but does not count again.'
+      - 'The page answer is taken only from the connection the show was sent to, and once; a second answer is not-found.'
+      - The show class is asked only by cli/launch-tty.ts (launchShow passes the show class with openedByApp true). web/endpoint.ts refuses a show without the mark and the mark with any other class, before the cap (test/app-show-launch-mark.test.ts), so a show can never open the person's own page.
+      - 'The window is reserved when a show starts, before any launch await: a second show for the same window is in-use at once, so two apps never both launch a window.'
+      - 'The window binds to an app and session only on a shown answer, or at the first connect of the window a show launched. in-use, timeout and no-window bind nothing; a closed page, a closed window or a detached wrapper unbinds.'
+      - 'A page that connects other than for a show''s launch (a resume or a reconnect) is unbound to any app: approval is false, and it keeps the last committed session for its own calls and Open in Gnomon.'
+      - 'A launch the show minted is withdrawn when the show ends; a page that used it is not affected.'
+      - 'A small window whose page dropped is not waited for: a dropped page cannot sign in again within the same kernel run ({reconnect} is refused, a launch token works once), so its show launches a fresh page at once (Kernel 4; the reconnect wait is removed).'
+      - 'The longest show of a new small window is its launch (up to WEB_READY_TIMEOUT_MS, 10 s, when the transport child starts) plus SHOW_OPEN_WINDOW_MS (8 s) plus SHOW_RAISE_ANSWER_MS (2 s): 10 s warm, 20 s cold. A page already connected, or the main window, is at most 4 s.'
+      - 'Open in Gnomon lands on the landing page (a wrapper page no app opened), not only on the app-bound window. A held press that runs out still brings the main window forward when the wrapper has one.'
+  app-window:
+    description: '#app-window (design 2.8, Aegis R1; window-facts.ts). The facts of a GUI page, read from its connection: ownWindow (Gnomon''s own app-bound window, not opened by an app), openedByApp (the launch mark; absent counts as opened by an app; a resume record always names one, and a record without one is not resumable: web/resume.ts), known and landing (a wrapper page no app opened: where Open in Gnomon and a main show land). known is true only for a gui page whose mark says not opened by an app. appWindowMayWiden(facts, home) is the one widen rule: never for an unknown or app-opened page in any home; otherwise Gnomon''s own window, and a plain known page only in a development home (the developmentHome start option, set by gnomon dev). The permission path reads only the plain booleans the dispatcher copies (openedByApp, appWindowApprove); broker classes.ts isNonApprovingDecision says which decisions a page an app opened may make (deny-direction and withdraw, derived from the decision table; unknown approves).'
+    file: packages/gnomon/src/kernel/apps/window-facts.ts
+    tests:
+      - packages/gnomon/test/app-window-mark.test.ts
+    traps:
+      - 'An absent mark counts as opened by an app. Never change that default to false: a launch that does not carry the mark must stay refused. A resume record without a mark is never resumed at all (parseResumeRecord), so the default never reaches a resume.'
+      - 'LANDING (a wrapper page no app opened) and WIDENING (app-bound, not opened by an app) are different facts. Landing needs no app-bound token; widening still does.'
+      - 'appWindowFacts requires the page surface (surface: string or null, never optional). The connection keeps it at client.surface, so the daemon passes client.surface explicitly (lifecycle/daemon.ts onAuthed). An absent surface read as undefined made no page the main window (app-daemon-show).'
+      - 'Only the permission path''s plain fields may carry the mark: broker/ must not import kernel/apps/ (test/app-permission-isolation.test.ts).'
+      - 'Only a gui credential is a page. A device, CLI or read-token connection has no mark and is never app-opened.'
+  app-view-source:
+    description: '#app-view-source (app key design 2.7, step 3; view-source.ts). The one reader of an app''s view inputs: the live rows (the supervisor''s viewRows and the local lane''s, read now, each with the typed name and the sidebar flag), the app''s settings for its identity and ceiling (forApp and forRepo), the owner (the grant''s by) and the aliases. The connection''s view source and request.app.view''s answer both read inputs() and so cannot differ. Rows are read only when a connection or the human asks: nothing is read while no app is connected. APP_VIEW_ROW_KINDS are the log kinds that can change a view; a change of them re-checks the connected apps through AppHost.viewChanged (coalesced).'
+    file: packages/gnomon/src/kernel/apps/view-source.ts
+    tests:
+      - packages/gnomon/test/app-view-source.test.ts
+      - packages/gnomon/test/app-view-e2e.test.ts
+      - packages/gnomon/test/app-view-request.test.ts
+    traps:
+      - 'The answer and the snapshot are built from the same inputs(): a change in one reader must be a change in both, and the test compares them.'
+      - The owner is the grant's by (the principal that accepted the card). A grant with no by sees no session at all (fail closed), never every session.
+      - 'The rows are the supervisor''s viewRows plus the local lane''s: the supervisor''s own viewRows covers Claude sessions only.'
+      - A typed name is sent only as the person typed it (SessionNames.nameOf); the GUI's derived title never reaches here.

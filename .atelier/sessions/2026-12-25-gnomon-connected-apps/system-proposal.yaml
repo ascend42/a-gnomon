@@ -1,0 +1,33 @@
+# Proposed amendment to .atelier/systems/gnomon/design-system.yaml (session 2026-12-25-gnomon-connected-apps).
+# NOT applied: Mika reviews the build first and codifies what holds.
+components:
+  app-pair-card:
+    role: "The card that connects another app: a question, six digits to compare, then the facts."
+    extends: card
+    anatomy: [head, title question, code between two ink rules, what to do if not, development line, facts, keys, time left, contentHash]
+    keys: "Not now first, then 'The codes match · password'; neither filled; both inert for 500 ms after arrival"
+    never: ["an Enter default", "a letter or a voice phrase", "the app's own claimed name", "a cut identifier"]
+    status: proposed
+  graduated-edge:
+    role: "The board rail's graduations laid flat: under the pairing code, and as the time left while waiting."
+    tokens: { tick: "1px --sec, 4px tall, every 8px", long: "10px tall, twelve to the window", left: "2px --ink", gone: "1px --rule" }
+    status: proposed
+  app-row:
+    role: "One connected app as a ruled row: mark, full verified identifier, state line, What it sees, Disconnect."
+    status: proposed
+  sent-list:
+    role: "What an app receives, with the keys that hide it. Ink is what the app gets; grey is only for the person and always carries words."
+    status: proposed
+  setting-group:
+    role: "A fold whose closed line reads its own values; for settings rarely changed."
+    warned: "a warned value opens a question under its row; in force it keeps an amber line and a way back"
+    status: proposed
+  held-window:
+    role: "A window an app opened: readable, inert until a press, with one strip that never changes size."
+    status: proposed
+foundations:
+  type: { code: 34, only: app-pair-card, status: proposed }
+vocabulary:
+  connected app: "another app on this Mac that may see which sessions are running. Never 'paired', 'client', 'integration' or 'grant' in GUI copy"
+  names: "project, session and branch names"
+  development build: "an app build other programs can control"

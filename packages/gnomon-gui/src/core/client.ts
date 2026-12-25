@@ -29,7 +29,7 @@ export const GUI_CLIENT = Object.freeze({ name: 'gnomon-gui', version: '8.0.0-m1
  * carries `prefs{rev, values}` for this page's device) and rooms (`rooms`, #gui-room §3.10: status then carries
  * `rooms` for a human connection, and the log follow carries the room.* and lease.* rows).
  */
-export const GUI_FEATURES: readonly string[] = Object.freeze(['journal.cursor', 'session.resume', 'prefs', 'rooms']);
+export const GUI_FEATURES: readonly string[] = Object.freeze(['journal.cursor', 'session.resume', 'prefs', 'rooms', 'apps']);
 
 /** The message channel the client needs: one JSON text per message. */
 export interface Transport {
@@ -124,12 +124,20 @@ export const CALL_TIMEOUT_MS = 30_000;
 export const PRESENCE_METHODS: ReadonlySet<string> = new Set(['approve']);
 export const PRESENCE_CALL_TIMEOUT_MS = 150_000;
 
+/**
+ * Notifications that arrive before any listener is set are kept, the newest NOTIFY_BUFFER_MAX of them, and given to the
+ * first listener when it is added. The page adds its listener only after connect() resolves, and the kernel may send a
+ * notification (gui.show, gui.open) as the page authenticates: without this buffer that notification was dropped.
+ */
+export const NOTIFY_BUFFER_MAX = 64;
+
 export class GnomonClient {
   readonly #t: Transport;
   readonly #pending = new Map<number, Pending>();
   #nextId = 1;
   #closed = false;
   readonly #listeners = new Set<(method: string, params: unknown) => void>();
+  readonly #early: Array<{ method: string; params: unknown }> = [];
   readonly #closeListeners = new Set<(code: number) => void>();
   readonly #protocolListeners = new Set<(r: ShownRefusal) => void>();
   readonly #timeoutMs: number;
@@ -156,6 +164,8 @@ export class GnomonClient {
 
   onNotification(fn: (method: string, params: unknown) => void): () => void {
     this.#listeners.add(fn);
+    // the notifications held before any listener was set, in the order they came
+    for (const n of this.#early.splice(0)) fn(n.method, n.params);
     return () => void this.#listeners.delete(fn);
   }
 
@@ -178,6 +188,11 @@ export class GnomonClient {
       return;
     }
     if (typeof f.method === 'string' && !('id' in f)) {
+      if (this.#listeners.size === 0) {
+        this.#early.push({ method: f.method, params: f.params });
+        if (this.#early.length > NOTIFY_BUFFER_MAX) this.#early.shift();
+        return;
+      }
       for (const fn of this.#listeners) fn(f.method, f.params);
       return;
     }

@@ -1,0 +1,55 @@
+id: L-2026-12-25-ascend-080215-001
+type: agent-session
+timestamp: '2026-12-25T08:02:15.678Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: Peer sends refused in both lanes; leaves tested against lore and dropped
+summary: session.send from a peer (principalKind or origin peer) is refused with UNSUPPORTED before any row, permit or taint, for Claude and local sessions. The leaf comparison (36 Opus 5.6 runs) failed its fixed rule, so leaves are not built and only the app key goes ahead (TD-2026-12-25-085).
+symbols_touched:
+  - '#session-taint'
+  - '#supervisor'
+  - '#approval-broker'
+  - '#repo-room'
+files_modified:
+  - packages/gnomon/src/kernel/supervisor/supervisor.ts
+  - packages/gnomon/test/session-supervisor.test.ts
+  - packages/gnomon/test/session-taint-session.test.ts
+  - docs/specs/gnomon.md
+  - portal.yaml
+learnings:
+  - 'After a release, packages/gnomon/dist stays a release build: gate-gnomon-publish, release-pins and daemon-lifecycle tests then fail, and tests that use dist run the old kernel. Run npm run build:gnomon before the suite.'
+  - With a load average above 100 the kernel suite failed 61 tests, 57 of which passed on a rerun with --maxWorkers=3. The full suite passed with --maxWorkers=4.
+  - An upgrade card the kernel raises blocks the next one for 24 hours if ignored (UPGRADE_CARD_TIMEOUT_MS), not for the 60-minute cooldown.
+  - Lore with git answered all 12 follow-up questions correctly; leaves cut the median tokens by 13 percent, below the 20 percent needed.
+verification:
+  status: pass
+  details:
+    gnomon: 6721 passed
+    contracts: 985 passed
+    gui: 2529 passed
+    local: 246 passed
+    mod-sdk: 3 passed
+    typecheck: exit 0
+    not_run: real-Chrome tests, ship gate E
+tags:
+  - security
+  - leaves
+  - experiment
+habit_compliance:
+  rate: 33
+  followed: 8
+  skipped: 16
+  partial: 0
+  weakAreas:
+    - verification
+    - documentation
+linked_tasks:
+  - T-2026-12-23-022
+  - T-2026-12-23-024
+  - T-2026-12-23-025
+git_context:
+  ref: 03d74db9f8133b6d6a9cb8553b8d178f3d3b335d
+  branch: feat/sharing
+  dirty: true

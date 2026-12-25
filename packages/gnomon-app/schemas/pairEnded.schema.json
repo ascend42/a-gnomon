@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "pairEnded",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "why"
+  ],
+  "properties": {
+    "why": {
+      "type": "string",
+      "enum": [
+        "declined",
+        "cancelled",
+        "expired",
+        "failed"
+      ]
+    }
+  }
+}

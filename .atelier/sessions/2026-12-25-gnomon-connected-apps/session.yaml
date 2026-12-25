@@ -1,0 +1,35 @@
+id: 2026-12-25-gnomon-connected-apps
+verb: propose
+scope: "The Connected apps feature: pairing another Mac app with a compared code, the list of connected apps, what each one
+  sees, its settings and limits, the small session window an app can open, and the two switches in a project's settings."
+product: gnomon
+system: .atelier/systems/gnomon/
+depth: focused
+surface: "desktop GUI (Settings sheet, stack card, small window)"
+mode: extend
+change: add
+by: luna
+started: 2026-12-25
+status: proposed; rendered in day and night; awaiting Mika's review of the build
+spec: .paradigm/research/gnomon-sharing/connected-apps-screens-2026-12-25.md
+mock: .paradigm/research/gnomon-sharing/connected-apps-screens-2026-12-25.html
+design: .paradigm/research/gnomon-sharing/app-key-design-2026-12-25.md
+proposal: system-proposal.yaml
+read: "One operator connects an app once, compares six digits, and then forgets it. The rest is glancing at what the app
+  sees and turning something off."
+decided_by: "luna, within the plan the founder approved. No board was put to the founder; every choice below can be overruled."
+decisions:
+  - { id: start-on-press, chose: "Connect an app starts the wait at once, choices shown during it", rejected: "choices first, then a Start key (a fourth press)" }
+  - { id: card-in-place, chose: "the pairing card shows in Settings where the wait was, and in the stack", rejected: "'card waiting' and Decide in the stack (a fourth press)" }
+  - { id: question-title, chose: "the title asks whether the other app shows this code", rejected: "a title that asks to connect an app" }
+  - { id: code-size, chose: "34px for the six digits only", rejected: "17px, the top of the scale; one token puts it back" }
+  - { id: safe-key-first, chose: "Not now first, neither key filled, the accept key says 'The codes match · password'", rejected: "typing the code; a tick box; a hold; a filled Accept" }
+  - { id: list-is-the-control, chose: "hide and names keys on each project in the live list", rejected: "a separate project list with switches" }
+  - { id: four-folds, chose: "two shared settings shown, 22 in four folds that read their values", rejected: "one long list; a page of its own" }
+  - { id: graduated-edge, chose: "the board rail's graduations, laid flat, under the code and as the time left", rejected: "a new device; a progress bar; a sundial" }
+  - { id: strip-stays, chose: "the small window's strip keeps its place and height after the first press", rejected: "a strip that disappears, which moves the keys under the pointer" }
+  - { id: project-switches-home, chose: "Settings, Permissions, under 'Run mode, this folder'", rejected: "a new project settings page" }
+overrides_proposed:
+  - { rule: four-type-steps, what: "one size outside the scale, 34px, for the pairing code only", why: "the founder's approved plan asks for the code large; it is compared across two windows", decided_by: none }
+  - { rule: form-says-where-the-card-is, what: "the pairing card is drawn in the sheet, so there is no 'card waiting' line", why: "keeps the approved three presses", decided_by: none }
+open: []

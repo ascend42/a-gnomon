@@ -61,7 +61,7 @@ describe('M5: a session cannot exec or copy the signed helper', () => {
 
   it('every generated session profile carries the deny lines, last', () => {
     const sb = sessionProfileSbpl(
-      { schemaVersion: 'gnomon-session-policy:v1', denyRead: [], allowRead: [], allowReadMetadata: [], denyReadAlways: [], denyWrite: [], denyLoopbackPorts: [], processInfo: 'allow', denyClasses: [], launchers: 'allow' } as never,
+      { schemaVersion: 'gnomon-session-policy:v1', denyRead: [{ path: '/gnomon-golden-nonexistent/home/.gnomon', match: 'subpath', class: 'gnomon-home' }], allowRead: [], allowReadMetadata: [], denyReadAlways: [], denyWrite: [], denyLoopbackPorts: [], processInfo: 'allow', denyClasses: [], launchers: 'allow' } as never,
       { uid: 501, tmpdir: root, home: root, roots: [] },
     );
     const lines = sb.trimEnd().split('\n');

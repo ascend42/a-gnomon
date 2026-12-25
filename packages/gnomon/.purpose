@@ -75,6 +75,12 @@ components:
       file has a registry row (sibling or n/a reason), and the registry test
       proves per platform that the excluded set equals the rows that omit it,
       and that each row's platforms equal its file's marker.
+      #app-link (8.4, spec §3.11) closed doors, in this step: the card kind app-pair takes accept by root
+      and reject by cached presence (broker/classes.ts), never standing (standing-grant.ts) and never a
+      click (decision-batch.ts CLICK_ROOT_KINDS); a device row of kind app or peer or kernel is refused
+      (identity/registry.ts); a sign-in as an app on the main socket is refused app-not-client
+      (socket/auth.ts, socket/dispatch.ts serve, socket/methods.ts relay tiers). Nothing serves
+      gnomon-app:v1 yet: its grant, channel and socket are later steps.
     cli-map: >-
       src/cli/ by file (2026-10-27 symbol audit). The bins: gnomon.ts (the
       `gnomon` bin: routes each verb to its *-cli.ts module; --version and an
@@ -252,6 +258,13 @@ flows:
       family, daemon or kernel/web module, so the agent client (src/agent/index.ts) no longer
       bundles the daemon and the embedded GUI: dist/agent.js went from 6,629,187 to 353,541 bytes
       (performance audit 2026-11-24, finding 8). test/agent-entry-fence.test.ts holds it.
+    app-link-step3: >-
+      Step 3 (8.4:app-link; Aegis findings 1, 2, 3 and the seams). DaemonOptions.developmentHome is the one development rule:
+      only gnomon dev up passes it (dev-cli.ts), and the kernel never reads the DEV-ONLY marker file (test/app-dev-marker-start.test.ts,
+      a real start with the marker on disk refuses a plain page's pair open). DaemonOptions.appHelper gives the helper's pin read per
+      use (helperPinNow, read at each check) and the version; the app check start is the test seam DaemonSeams.appStartCheck,
+      never a production option (test/mods-bridge.test.ts guards it with the other seams). createAppRequests takes the host from
+      the start and answers request.app.notice through it.
     loops-gate: >-
       TD-2026-10-24-447 (#loops-gate, G-LOOP-29). daemon.ts resolves resolveLoopsEnabled() once
       before wireLoops({enabled}) and emits one daemon.desk loops.disabled when off; the stub

@@ -46,6 +46,7 @@ export const GUI_COMMANDS: readonly Command[] = Object.freeze([
   { id: 'local.setup', title: 'Set up local model…', keys: 'Settings · Local model' },
   // #gui-mcp-servers (T-2026-10-23-003): Settings at the MCP servers section (section-focused)
   { id: 'mcp.open', title: 'MCP servers…', keys: 'Settings · MCP servers' },
+  { id: 'apps.open', title: 'Connected apps…', keys: 'Settings · Connected apps' }, // #gui-connected-apps
   // #gui-capability-browser (C6'b1): the focused local session's Tools and memory drawer (also ⋯ and the tier key's menu)
   // #gui-file-review (Luna D9 §6a): the review of files written after outside text, in the focused session's repo
   { id: 'files.review', title: 'Review files written after outside text' },
@@ -156,7 +157,7 @@ export const BLOCK_SAFE_COMMANDS: ReadonlySet<string> = new Set([
  * The explicit decision for every command a block may NOT name. With BLOCK_SAFE_COMMANDS it must cover every
  * GUI_COMMANDS id (a prefix ending in `.` covers a family): a command with no decision fails the test.
  */
-export const BLOCK_UNSAFE_COMMANDS: readonly string[] = Object.freeze(['diag.send', 'gui.reconnect', 'session.rename', 'session.remove', 'mode.', 'voice.', 'pane.', 'workshop.', 'settings.', 'mods.', 'menu.', 'loops.', 'local.', 'tools.', 'board.', 'dimensions.', 'approvals.', 'files.']); // S4: a block never flips the Touch ID switch or arms clicks
+export const BLOCK_UNSAFE_COMMANDS: readonly string[] = Object.freeze(['apps.', 'diag.send', 'gui.reconnect', 'session.rename', 'session.remove', 'mode.', 'voice.', 'pane.', 'workshop.', 'settings.', 'mods.', 'menu.', 'loops.', 'local.', 'tools.', 'board.', 'dimensions.', 'approvals.', 'files.']); // S4: a block never flips the Touch ID switch or arms clicks
 
 export type Pane = 'sessions' | 'transcript' | 'stack' | 'workshop';
 export const PANES: readonly Pane[] = Object.freeze(['sessions', 'transcript', 'stack', 'workshop'] as const);

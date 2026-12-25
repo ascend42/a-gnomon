@@ -1,0 +1,114 @@
+{
+  "situation": "show-and-refusals",
+  "description": "A paired app with one session in view: the show is answered as shown, then each refusal the contract names, in turn.",
+  "handshake": "auth",
+  "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+  "appPublicKey": "BFd2+J28UngDeSG2d9zOzxZYdsI1R145SpqrAhCfTXw9dBRTNTgj/Mhd19BMPbGw9cjsiMUEFMqomZP+nKrTwZU=",
+  "frames": [
+    {
+      "reply": {
+        "method": "auth",
+        "result": {
+          "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+          "scopes": [
+            "show",
+            "view"
+          ],
+          "names": [
+            "branch",
+            "project",
+            "title"
+          ],
+          "limits": {
+            "batchMs": 250,
+            "showPerMinute": 6,
+            "maxSessions": 256
+          },
+          "gnomonVersion": "8.3.0"
+        }
+      }
+    },
+    {
+      "reply": {
+        "method": "view",
+        "result": {
+          "rev": 1,
+          "at": "2026-12-25T10:00:00.000Z",
+          "truncated": false,
+          "sessions": [
+            {
+              "alias": "s_00000000000000000000000001",
+              "project": {
+                "alias": "p_00000000000000000000000001",
+                "label": "project 1"
+              },
+              "agent": "claude",
+              "state": "idle",
+              "changedAt": "2026-12-25T10:00:00.000Z",
+              "title": "session 1",
+              "branch": "feat/example"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "reply": {
+        "method": "show",
+        "result": {
+          "shown": true
+        }
+      }
+    },
+    {
+      "error": {
+        "code": "NOT_FOUND",
+        "reason": "not-found",
+        "next": "none"
+      },
+      "to": "next"
+    },
+    {
+      "error": {
+        "code": "FORBIDDEN",
+        "reason": "not-allowed",
+        "next": "none"
+      },
+      "to": "next"
+    },
+    {
+      "error": {
+        "code": "UNAVAILABLE",
+        "reason": "in-use",
+        "next": "retry"
+      },
+      "to": "next"
+    },
+    {
+      "error": {
+        "code": "RATE_LIMITED",
+        "reason": "rate-limited",
+        "next": "retry",
+        "retryAfterMs": 4000
+      },
+      "to": "next"
+    },
+    {
+      "error": {
+        "code": "UNAVAILABLE",
+        "reason": "password-open",
+        "next": "retry"
+      },
+      "to": "next"
+    },
+    {
+      "error": {
+        "code": "UNAVAILABLE",
+        "reason": "no-window",
+        "next": "retry"
+      },
+      "to": "next"
+    }
+  ],
+  "after": "keep"
+}

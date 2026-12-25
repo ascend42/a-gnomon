@@ -13,7 +13,7 @@
  *
  * An unavailable verifier refuses every helper: fail closed.
  */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 export interface PlatformHelperVerifier {
   readonly kind: 'codesign' | 'unavailable' | 'dev-test';
@@ -21,6 +21,11 @@ export interface PlatformHelperVerifier {
   verifyFile(exe: string, requirement: string): boolean;
   /** true = the RUNNING process `pid` satisfies `requirement` (null: the platform cannot check). */
   verifyPid(pid: number, requirement: string): boolean | null;
+  /**
+   * The same check, without blocking the main thread (the app-check path only). Resolves false on a refusal, a timeout, an
+   * abort or an error, and kills its own child in each of those cases. Resolves false too where the platform cannot check.
+   */
+  verifyPidAsync(pid: number, requirement: string, o: { timeoutMs: number; signal?: AbortSignal }): Promise<boolean>;
   /** Why it refused (for the error message). */
   readonly why: string;
 }
@@ -37,6 +42,27 @@ const darwinCodesign: PlatformHelperVerifier = Object.freeze({
     const r = spawnSync('/usr/bin/codesign', ['--verify', `-R=${requirement}`, String(pid)], { encoding: 'utf8', timeout: 30_000, cwd: '/' });
     return r.status === 0;
   },
+  verifyPidAsync(pid: number, requirement: string, o: { timeoutMs: number; signal?: AbortSignal }): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      if (o.signal?.aborted) return resolve(false);
+      // the same argv and cwd as verifyPid: a bare numeric argument never resolves to a file in the working directory
+      const child = spawn('/usr/bin/codesign', ['--verify', `-R=${requirement}`, String(pid)], { cwd: '/', stdio: ['ignore', 'ignore', 'ignore'] });
+      let done = false;
+      const finish = (ok: boolean): void => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        o.signal?.removeEventListener('abort', onAbort);
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+        resolve(ok);
+      };
+      const onAbort = (): void => finish(false);
+      const timer = setTimeout(() => finish(false), o.timeoutMs);
+      o.signal?.addEventListener('abort', onAbort, { once: true });
+      child.once('error', () => finish(false));
+      child.once('close', (code) => finish(code === 0));
+    });
+  },
 });
 
 function unavailable(platform: string): PlatformHelperVerifier {
@@ -45,6 +71,7 @@ function unavailable(platform: string): PlatformHelperVerifier {
     why: `has no signed-helper check on ${platform} yet (Windows parity phase, P8-D78)`,
     verifyFile: () => false,
     verifyPid: () => false,
+    verifyPidAsync: () => Promise.resolve(false),
   });
 }
 

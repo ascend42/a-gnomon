@@ -15,7 +15,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildSessionPolicy, realpathLoose, type SessionPolicyInput } from '../src/kernel/manifest/policy.js';
-import { DARWIN_LAUNCHERS, helperDenySbpl, messagingSocketDenySbpl, sessionProfileSbpl, SESSION_PROFILE_VERSION, type DarwinSessionExtras } from '../src/platform/darwin/session-sbpl.js';
+import { appSocketDenySbpl, DARWIN_LAUNCHERS, helperDenySbpl, messagingSocketDenySbpl, sessionProfileSbpl, SESSION_PROFILE_VERSION, type DarwinSessionExtras } from '../src/platform/darwin/session-sbpl.js';
 import { allowedAgentSocket, credentialAllowSbpl, modMcpProfileSbpl, MOD_MCP_PROFILE_VERSION } from '../src/platform/darwin/mod-mcp-sbpl.js';
 import { buildModMcpPolicy, modMcpEnv, modMcpLaunchPlan, modMcpPolicyInput, MOD_MCP_ENV_ALLOW, serverPath, sshProxyOption } from '../src/kernel/sandbox/mod-mcp.js';
 import { credentialPairsOf, sessionWritable } from '../src/kernel/modhost/mcp-relay-spawn.js';
@@ -27,8 +27,8 @@ import { GOLDEN_EXTRAS, GOLDEN_INPUT } from './fixtures/session-golden-input.js'
 
 const SANDBOX_OK = darwinFloor().ok;
 
-describe('the session profile bytes (golden; session profile v17)', () => {
-  it('session SBPL bytes for a rich fixed input are the v17 bytes', () => {
+describe('the session profile bytes (golden; session profile v18)', () => {
+  it('session SBPL bytes for a rich fixed input are the v18 bytes', () => {
     // v14 (p-tasks-writes): the golden input carries claudeTasks; tasks/<uuid> joins the file-write allow and tasks +
     // tasks/<uuid> the literal re-deny (v13: 15629 bytes, sha256 dc10e34d…fe73)
     // v13 (T-2026-10-21-013): the golden input carries the darwin transcript scope; the whole-`projects` allow becomes the
@@ -43,7 +43,14 @@ describe('the session profile bytes (golden; session profile v17)', () => {
     // resolves through Versions/A); that is the one host fact in the bytes, so the golden reads it back to the constant
     let sb = sessionProfileSbpl(buildSessionPolicy(GOLDEN_INPUT), GOLDEN_EXTRAS);
     for (const l of DARWIN_LAUNCHERS) sb = sb.split(`"${realpathLoose(l)}"`).join(`"${l}"`);
-    expect(SESSION_PROFILE_VERSION).toBe(17);
+    expect(SESSION_PROFILE_VERSION).toBe(18);
+    // v18 (#app-link, TD-2026-12-25-833) = v17 + the header digit + the one app.sock deny, right before the cc-socks denies
+    const appSock = appSocketDenySbpl(buildSessionPolicy(GOLDEN_INPUT));
+    expect(appSock).toBe('(deny network-outbound (remote unix-socket (path-literal "/gnomon-golden-nonexistent/home/.gnomon/app.sock")))');
+    const L18 = sb.split('\n');
+    expect(L18.filter((l) => l === appSock)).toHaveLength(1);
+    expect(L18.indexOf(appSock)).toBe(L18.indexOf(messagingSocketDenySbpl()[0]!) - 1);
+    sb = L18.filter((l) => l !== appSock).join('\n').replace(';; gnomon session profile v18', ';; gnomon session profile v17');
     expect(sb.length).toBe(17997);
     expect(createHash('sha256').update(sb).digest('hex')).toBe('7004b6698ab03353cfbaf990e8fbf0bd433ae0dfdca2847cb8414ff93b60766d');
     // v17 (#messaging-closure, G-MSG-03) = v16 (17752 bytes, sha256 1132b872…7cee) + the header digit + the three

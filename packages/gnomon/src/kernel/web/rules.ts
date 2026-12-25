@@ -226,7 +226,10 @@ export class AttemptLimiter {
     readonly max: number = 5,
     readonly windowMs: number = 60_000,
   ) {}
-  /** Record an attempt at `now`; false = over the limit (close the connection). */
+  /**
+   * Record an attempt at `now` (the monotonic clock, web/clock.ts: it never steps back, so no restamping is needed, Aegis
+   * N3); false = over the limit (close the connection).
+   */
   attempt(now: number): boolean {
     while (this.#at.length && now - this.#at[0]! >= this.windowMs) this.#at.shift();
     this.#at.push(now);

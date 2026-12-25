@@ -135,7 +135,7 @@ import { claudeTasksInput, ensureTranscriptScope } from './transcript-dir.js';
 import { answerFor, deniedWrite, formsUnresolved, PATH_UNRESOLVED_LINE, tooLongToOpen, writeForms, askNoteCap, ASK_USER_TIMEOUT_MS, composePermission, EDIT_SCOPE_KINDS, inputHash, withEditScopes, MAX_ATTACHED_PLAN_CHARS, MAX_PENDING_PERMISSIONS, parseAskAnswer, PLAN_FILE, type AskQuestion, type CardKindP } from './permission.js';
 import { claudeCodePlatform, type ClaudeCodePlatformRow } from '../../platform/claude-code.js';
 import { scrubCarvedLinks, type DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
-import { LocalLane, SESSION_SKILL_RUN_REQUEST, SESSION_SKILLS_LIST_REQUEST, type LocalLaneOptions, type LoopOpenRequest, type LoopSessionHandle, type LocalSessionAsker, type SkillRunStatus } from './local-session.js';
+import { LiveViewFacts, LocalLane, SESSION_SKILL_RUN_REQUEST, SESSION_SKILLS_LIST_REQUEST, permitIssuedMs, ulidTimeMs, type LiveViewRow, type LocalLaneOptions, type LoopOpenRequest, type LoopSessionHandle, type LocalSessionAsker, type SkillRunStatus } from './local-session.js';
 import { CLAUDE_SKILL_TOKEN_LIMIT, listSkills, nativeSkillText, skillArgsRefusal, skillRunTemplate, SlashSkillsProbe, stagedSkillForRun, type SlashProbeRun, type StagedSkills } from './skill-run.js';
 import { sendTokens } from '../local/result-policy.js';
 import type { LocalProbeSink } from '../local/config-request.js';
@@ -758,8 +758,8 @@ interface Session {
    */
   loopOrigin?: { loopId: string; runId: string; authoredBy: string; trustCard?: string };
   /**
-   * #session-taint (8.2.4, ^session-taint-clamp): the session took in outside text (a web result, a loop origin, a peer
-   * send, an inherited taint). Session-long, never cleared (F7); set synchronously before its row is written.
+   * #session-taint (8.2.4, ^session-taint-clamp): the session took in outside text (a web result, a loop
+   * origin, an inherited taint). Session-long, never cleared (F7); set synchronously before its row is written.
    */
   taint: SessionTaint | null;
   /** #session-taint: the causes that already have their one session.tainted row */
@@ -1197,6 +1197,8 @@ export class SessionSupervisor {
    */
   readonly #starting = new Map<string, { cwd: string; worktree?: string }>();
   readonly #history: Array<Record<string, unknown>> = [];
+  /** #app-link (2d): the per-run memory of the app view's rows (see viewRows) */
+  readonly #viewFacts = new LiveViewFacts();
   /** #session-taint: conversation uuids this process wrote a session.tainted row for (a drain → resume inherits it) */
   readonly #taintedUuids = new Set<string>();
   readonly #usedTurnPermits = new Set<string>();
@@ -1889,6 +1891,7 @@ export class SessionSupervisor {
       // #intake: a resumed conversation keeps its ledger and its frozen anchor (folded from the log; a kernel restart loses neither)
       if (r && !g) this.#seedOutside(s);
       this.#sessions.set(hsid, s);
+      this.#viewFacts.register({ hsid, backend: 'claude', owner: s.owner, loop: s.loopOrigin !== undefined, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}) });
       live = s;
       this.#wire(s); // round 3: wired BEFORE any further await — a failing row below still cleans up through the exit path
       await this.#o.log('session.sandbox', {
@@ -2046,6 +2049,7 @@ export class SessionSupervisor {
   async #onExit(s: Session): Promise<void> {
     if (s.state === 'exited') return;
     s.state = 'exited';
+    this.#viewFacts.exited(s.hsid, Date.now());
     if (this.#o.exitHold) await this.#o.exitHold().catch(() => undefined);
     // Aegis 824 H2: scrub links out of this session's carved dirs first (so the row says what was planted), then empty
     // session-env (Aegis M-B: every exit path, links never followed)
@@ -3010,7 +3014,7 @@ export class SessionSupervisor {
 
   /**
    * #intake (8.2.4 taint arc §1, §3b, §5): the ONE entry point every source of outside text calls (web here and in C3's
-   * sources; peer in send()). Its synchronous prefix (run before the caller's first await) marks the taint (markTaint),
+   * sources). Its synchronous prefix (run before the caller's first await) marks the taint (markTaint),
    * notes the intake in the session's ledger, freezes the rewind anchor at the first intake and runs the choice hook
    * (C5). Then it writes the cause's one session.tainted row, this intake's session.intake row and, at the first intake,
    * rewind.anchor (with the HEAD sha, read once). A row that fails to append keeps the flag and the ledger entry.
@@ -4411,9 +4415,10 @@ export class SessionSupervisor {
 
   async send(principal: string, p: { hsid: string; text: string; permitId?: string; steer?: boolean; source?: 'voice'; voice?: VoiceTurnLink; voiceAttribution?: VoiceAttribution; origin?: 'kernel' | 'peer'; principalKind?: PrincipalKind; voiceOrigin?: { sentBy: VoiceSentBy } }): Promise<{ turn: string; steered?: boolean }> {
     this.#refuseIfDraining('session.send'); // §2.4 rule 11: no new turn starts once a drain began (Claude and gnomon-local)
+    // T-2026-12-23-022: a peer's text never becomes a turn: raw, the model could take it for the human's words, and
+    // sessions share context, never commands (TD-2026-12-23-792). Refused before any row or permit, in both lanes.
+    if (p.origin === 'peer' || p.principalKind === 'peer') throw refused('UNSUPPORTED', 'session.send from a peer is not served: sessions share context, never turns', { reason: 'unavailable' });
     if (this.#local.has(p.hsid)) {
-      // #session-taint: no peer path into a local session exists; one is refused (fail closed) until it carries the taint
-      if (p.origin === 'peer' || p.principalKind === 'peer') throw refused('UNSUPPORTED', 'session.send from a peer is not served for local sessions', { reason: 'unavailable' });
       const { origin, principalKind: _k, ...rest } = p;
       return this.#local.send(principal, { ...rest, ...(origin === 'kernel' ? { origin } : {}) });
     }
@@ -4423,12 +4428,7 @@ export class SessionSupervisor {
     if (s.state !== 'running' || s.child.exitCode !== null || s.child.signalCode !== null) throw refused('NOT_FOUND', 'the session is not running', { reason: 'not-found' });
     if (typeof p.text !== 'string' || p.text.length === 0) throw refused('BAD_REQUEST', 'send takes non-empty text', { reason: 'bad-params' });
     if (s.switching) throw this.#switchRefusal('model-switching', 'the session\'s model is switching: send once the switch answers');
-    // #session-taint (local-lane rule N1): a peer's text taints the session BEFORE any await of the send path
-    const peer = p.origin === 'peer' || p.principalKind === 'peer';
-    // #intake: the flag is set in #intake's synchronous prefix (before this line returns); the rows are awaited below
-    const peerIntake = peer ? this.#intake(s, 'peer-handoff', { kind: 'peer', from: principal }) : null;
     const { billing: hits, sandbox: sbHits } = splitScanHits(law7Scan(s.env, law7Layers(s.layerInput)));
-    if (peerIntake) await peerIntake;
     if (!hits.length && sbHits.length) throw refused('UNSUPPORTED', CC_SANDBOX_MESSAGE, { session: 'cc_sandbox_refused' });
     if (hits.length) {
       await this.#o.log('billing.api.refused', { hsid: s.hsid, where: hits.map((h) => h.where), keys: hits.map((h) => h.key) }, { session: s.hsid });
@@ -4464,7 +4464,7 @@ export class SessionSupervisor {
     s.replayLive = true; // re-review L-2: the first turn sent makes the stream live too
     const contentHash = turnContentHash(p.text);
     // origin kernel: a KERNEL-templated turn (#offer-router's open text), never model or client text
-    await this.#o.log('session.inject', { hsid: s.hsid, origin: peer ? 'peer' : p.origin === 'kernel' ? 'kernel' : 'client', hash: contentHash, bytes: Buffer.byteLength(p.text, 'utf8'), ...voiceTag(p) }, { session: s.hsid });
+    await this.#o.log('session.inject', { hsid: s.hsid, origin: p.origin === 'kernel' ? 'kernel' : 'client', hash: contentHash, bytes: Buffer.byteLength(p.text, 'utf8'), ...voiceTag(p) }, { session: s.hsid });
     // table talk: while voice is attached to this session, EVERY turn carries the guidance as a second text block;
     // contentHash stays the human's text alone (replay binds to it), turn.sent names the guidance by an opaque hash
     // #voice-origin: every turn carries a kernel-stamped origin, for the record only (TD-2026-10-23-939: a voice turn's
@@ -4472,8 +4472,8 @@ export class SessionSupervisor {
     // (argv never changes per turn)
     const sentBy = p.voiceOrigin?.sentBy ?? null;
     const book = (s.voicePieces ??= new VoicePieceCounter());
-    // #session-rewind (§3d): the since note rides once, as the second text block of the human's next turn (never a kernel or peer turn)
-    const since = p.origin !== 'kernel' && !peer && s.sinceNote ? s.sinceNote : null;
+    // #session-rewind (§3d): the since note rides once, as the second text block of the human's next turn (never a kernel turn)
+    const since = p.origin !== 'kernel' && s.sinceNote ? s.sinceNote : null;
     if (since !== null) s.sinceNote = undefined;
     const base0 = this.#turnGuidance(s.hsid);
     const base = since !== null ? [since, base0].filter((x): x is string => x !== null).join('\n\n') : base0;
@@ -4879,5 +4879,38 @@ export class SessionSupervisor {
     if (s) return s.child.exitCode !== null || s.child.signalCode !== null ? 'exited' : s.state;
     if (this.#starting.has(hsid)) return 'starting';
     return this.#history.some((h) => h.hsid === hsid) ? 'exited' : this.#local.liveStateOf(hsid);
+  }
+
+  /**
+   * #app-link (2d): the live Claude sessions and this run's ended ones, read only, for the app view (kernel/apps/view.ts).
+   * Never on the permission path. A session still starting (not yet registered) is not listed until it is.
+   */
+  /** #app-link (2d): the local lane's live and ended rows for the app view (LocalLane.viewRows); read only, never on the permission path. */
+  localViewRows(now: number): { gen: number; rows: LiveViewRow[] } {
+    return this.#local.viewRows(now);
+  }
+
+  viewRows(now: number): { gen: number; rows: LiveViewRow[] } {
+    const cards = this.#o.broker?.cards?.();
+    const waiting = new Map<string, number>();
+    const oldest = new Map<string, number>();
+    for (const c of cards ?? []) {
+      if (c.state !== 'pending' || !c.hsid) continue;
+      waiting.set(c.hsid, (waiting.get(c.hsid) ?? 0) + 1);
+      const t = c.cardId ? ulidTimeMs(c.cardId) : null;
+      if (t !== null) oldest.set(c.hsid, Math.min(oldest.get(c.hsid) ?? t, t));
+    }
+    return this.#viewFacts.rows(
+      [...this.#sessions.values()].map((s) => ({
+        hsid: s.hsid,
+        state: s.state,
+        turnInFlight: s.turnPermits.length > 0,
+        pendingCards: cards ? (waiting.get(s.hsid) ?? 0) : s.pending.size,
+        turnStartedAt: s.turnPermits[0] !== undefined ? permitIssuedMs(this.#o.fuse, s.turnPermits[0]) : null,
+        lastTurnEndAt: s.lastTurnEndAt ?? null,
+        oldestCardAt: oldest.get(s.hsid) ?? null,
+      })),
+      now,
+    );
   }
 }

@@ -1,0 +1,65 @@
+{
+  "situation": "paused",
+  "description": "Turned off in Gnomon: the pairing stands. The app gets its view, then bye paused, then the connection closes. It keeps its key and id, says \"Turned off in Gnomon\", never asks to pair, and retries slowly.",
+  "handshake": "auth",
+  "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+  "appPublicKey": "BFd2+J28UngDeSG2d9zOzxZYdsI1R145SpqrAhCfTXw9dBRTNTgj/Mhd19BMPbGw9cjsiMUEFMqomZP+nKrTwZU=",
+  "frames": [
+    {
+      "reply": {
+        "method": "auth",
+        "result": {
+          "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+          "scopes": [
+            "show",
+            "view"
+          ],
+          "names": [
+            "branch",
+            "project",
+            "title"
+          ],
+          "limits": {
+            "batchMs": 250,
+            "showPerMinute": 6,
+            "maxSessions": 256
+          },
+          "gnomonVersion": "8.3.0"
+        }
+      }
+    },
+    {
+      "reply": {
+        "method": "view",
+        "result": {
+          "rev": 1,
+          "at": "2026-12-25T10:00:00.000Z",
+          "truncated": false,
+          "sessions": [
+            {
+              "alias": "s_00000000000000000000000001",
+              "project": {
+                "alias": "p_00000000000000000000000001",
+                "label": "project 1"
+              },
+              "agent": "claude",
+              "state": "idle",
+              "changedAt": "2026-12-25T10:00:00.000Z",
+              "title": "session 1",
+              "branch": "feat/example"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "notify": {
+        "method": "bye",
+        "params": {
+          "why": "paused"
+        }
+      }
+    }
+  ],
+  "after": "close"
+}

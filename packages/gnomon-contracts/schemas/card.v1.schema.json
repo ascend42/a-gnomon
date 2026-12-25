@@ -42,7 +42,8 @@
         "outside-text",
         "session-reset",
         "file-review",
-        "netguard-resume"
+        "netguard-resume",
+        "app-pair"
       ],
       "x-gnomon-additive": true
     },

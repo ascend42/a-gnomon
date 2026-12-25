@@ -4,6 +4,11 @@
   "title": "event:v1",
   "description": "Gnomon kernel log envelope (spec §4.1). Labels default per kind (§9.1, x-gnomon-kinds).",
   "x-gnomon-kinds": [
+    "app.connected",
+    "app.refused",
+    "app.revoked",
+    "app.settings",
+    "app.shown",
     "approval.auto",
     "approval.auto.miss",
     "approval.click.armed",
@@ -90,6 +95,7 @@
     "gate-class.decided",
     "gate-class.detected",
     "git.verb",
+    "grant.app",
     "grant.standing",
     "grant.standing.revoked",
     "grant.standing.used",
@@ -207,6 +213,11 @@
     "permit.reattributed",
     "permit.release",
     "permit.reserve",
+    "request.app.notice",
+    "request.app.pair",
+    "request.app.revoke",
+    "request.app.settings",
+    "request.app.window",
     "request.brief.send",
     "request.cowork.allow",
     "request.file.marks",
@@ -232,7 +243,6 @@
     "request.offer.mute",
     "request.paradigm.review",
     "request.presence.mode",
-    "request.room.post",
     "request.session.back",
     "request.session.hide",
     "request.session.model",
@@ -251,8 +261,6 @@
     "room.lane",
     "room.left",
     "room.overlap",
-    "room.post",
-    "room.read",
     "room.status",
     "schedule.automation.due",
     "schedule.dropped",
@@ -350,6 +358,11 @@
     "modns"
   ],
   "x-gnomon-reserved-kinds": {
+    "app.connected": "8.4:app-link",
+    "app.refused": "8.4:app-link",
+    "app.revoked": "8.4:app-link",
+    "app.settings": "8.4:app-link",
+    "app.shown": "8.4:app-link",
     "approval.auto": "M1.1:P8-D86-D88",
     "approval.auto.miss": "8.0:TD-2026-10-20-086",
     "approval.click.armed": "8.2:click",
@@ -388,6 +401,7 @@
     "file.reviewed": "8.2.4:approvals",
     "file.written": "8.2.4:approvals",
     "git.verb": "8.0:git-verbs",
+    "grant.app": "8.4:app-link",
     "grant.standing": "8.0:TD-2026-10-20-086",
     "grant.standing.revoked": "8.0:TD-2026-10-20-086",
     "grant.standing.used": "8.0:TD-2026-10-20-086",
@@ -453,6 +467,11 @@
     "paradigm.reviewed": "8.2.4:approvals",
     "paradigm.written": "8.2.4:approvals",
     "permit.reattributed": "8.0:P8-D98",
+    "request.app.notice": "8.4:app-link",
+    "request.app.pair": "8.4:app-link",
+    "request.app.revoke": "8.4:app-link",
+    "request.app.settings": "8.4:app-link",
+    "request.app.window": "8.4:app-link",
     "request.brief.send": "M1.1:P8-R9",
     "request.cowork.allow": "M1.1:P8-R9",
     "request.file.marks": "8.2.4:approvals",
@@ -478,7 +497,6 @@
     "request.offer.mute": "8.0:TD-2026-10-20-812",
     "request.paradigm.review": "8.2.4:approvals",
     "request.presence.mode": "8.2:click",
-    "request.room.post": "8.3:linked-sessions",
     "request.session.back": "8.2.4:approvals",
     "request.session.hide": "8.2:session-hide",
     "request.session.model": "8.0:model-switch",
@@ -497,8 +515,6 @@
     "room.lane": "8.3:linked-sessions",
     "room.left": "8.3:linked-sessions",
     "room.overlap": "8.3:linked-sessions",
-    "room.post": "8.3:linked-sessions",
-    "room.read": "8.3:linked-sessions",
     "room.status": "8.3:linked-sessions",
     "session.anomaly": "8.0:T-2026-10-21-008",
     "session.context": "8.0:local-lane",
@@ -1509,6 +1525,61 @@
     ],
     "request.lease.enforce": [
       "leaseId"
+    ],
+    "grant.app": [
+      "appId",
+      "grant",
+      "sig",
+      "by"
+    ],
+    "app.revoked": [
+      "appId",
+      "reason",
+      "by"
+    ],
+    "app.connected": [
+      "appId",
+      "cdhash",
+      "version"
+    ],
+    "app.refused": [
+      "appId",
+      "why"
+    ],
+    "app.shown": [
+      "appId",
+      "hsid"
+    ],
+    "app.settings": [
+      "scope",
+      "rev",
+      "values",
+      "by",
+      "caps"
+    ],
+    "request.app.pair": [
+      "op",
+      "names",
+      "show",
+      "until"
+    ],
+    "request.app.revoke": [
+      "appId"
+    ],
+    "request.app.settings": [
+      "scope",
+      "base",
+      "set",
+      "keepWider"
+    ],
+    "request.app.window": [
+      "op",
+      "hsid",
+      "showId",
+      "cardId"
+    ],
+    "request.app.notice": [
+      "seen"
     ],
     "config.prefs": [
       "principal",

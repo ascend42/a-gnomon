@@ -1,0 +1,23 @@
+{
+  "protocol": "gnomon-app:v1",
+  "messages": [
+    "hello",
+    "result",
+    "authStep",
+    "pairStep",
+    "authed",
+    "waiting",
+    "paired",
+    "pairEnded",
+    "bye",
+    "notPaired",
+    "view",
+    "viewSnapshot",
+    "viewChanged",
+    "viewReset",
+    "show",
+    "showed",
+    "error"
+  ],
+  "session": "session.schema.json"
+}

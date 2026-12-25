@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "viewSnapshot",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "rev",
+    "at",
+    "truncated",
+    "sessions"
+  ],
+  "properties": {
+    "rev": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+    },
+    "truncated": {
+      "type": "boolean"
+    },
+    "sessions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "alias",
+          "project",
+          "agent",
+          "state",
+          "changedAt"
+        ],
+        "properties": {
+          "alias": {
+            "type": "string",
+            "pattern": "^s_[0-9a-hjkmnp-tv-z]{26}$"
+          },
+          "project": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "alias"
+            ],
+            "properties": {
+              "alias": {
+                "type": "string",
+                "pattern": "^p_[0-9a-hjkmnp-tv-z]{26}$"
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 80
+              }
+            }
+          },
+          "agent": {
+            "type": "string",
+            "maxLength": 32,
+            "x-open-enum": [
+              "claude",
+              "local"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "working",
+              "waiting",
+              "idle",
+              "ended"
+            ]
+          },
+          "changedAt": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+          },
+          "title": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

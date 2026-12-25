@@ -159,7 +159,7 @@ describe('S2 page wiring (source read; the preview shots show the DOM)', () => {
     expect(model).not.toMatch(/conn|risk|voice\.(off|ptt|ambient|preset)|mode-btn|repin|dictation/);
   });
   it('pinned cards carry "Pending in this session"; the composer names the session and keeps the ⇧Tab hint in title=', () => {
-    expect(app).toMatch(/if \(mine\.length\) pinned\.appendChild\(h\(doc, 'span', \{ class: 'lbl' \}, 'Pending in this session'\)/);
+    expect(app).toMatch(/if \(mine\.length\) pinned\.appendChild\(h\(doc, 'span', \{ class: 'lbl' \}, pendingLabelOf\(mine\.length, swin !== null\)\)/); // M10, F12: the count joins the label in the small window only
     expect(app).toMatch(/placeholder = s \? `Reply to \$\{t\}/);
     expect(html).toMatch(/id="composer-text"[^>]*title="[^"]*Shift\+Tab cycles the run mode/);
     expect(html).toMatch(/id="composer-send" class="key pri"/);

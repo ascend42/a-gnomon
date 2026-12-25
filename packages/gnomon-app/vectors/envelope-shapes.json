@@ -1,0 +1,121 @@
+{
+  "format": 1,
+  "note": "Lines from Gnomon, judged by the envelope's shape alone (before any phase rule): exactly one of result, error and method is present, and its value has the right type. envelopeShapeProblem and parseFromGnomon (TypeScript) and AppEnvelope.parse (Swift) all read these cases and must give the same verdict on each. What is inside an error, and the id, are checked later and are not judged here. 'ok' is the verdict: true means the line is an envelope; false means it is refused.",
+  "cases": [
+    {
+      "name": "a result",
+      "ok": true,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v1\",\"id\":2,\"result\":{\"state\":\"waiting\"}}"
+    },
+    {
+      "name": "an error object",
+      "ok": true,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v1\",\"id\":2,\"error\":{\"code\":-32000,\"message\":\"AUTH\",\"data\":{\"code\":\"AUTH\",\"reason\":\"not-paired\",\"next\":\"pair\"}}}"
+    },
+    {
+      "name": "a notification",
+      "ok": true,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v1\",\"method\":\"bye\",\"params\":{\"why\":\"paused\"}}"
+    },
+    {
+      "name": "error null with a result (B1: a grant that also says error is null)",
+      "ok": false,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v1\",\"id\":2,\"error\":null,\"result\":{\"appId\":\"app:01HZZZZZZZZZZZZZZZZZZZZZZZ\"}}"
+    },
+    {
+      "name": "an error object with a result",
+      "ok": false,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v1\",\"id\":2,\"error\":{\"code\":-32000,\"message\":\"AUTH\",\"data\":{\"code\":\"AUTH\",\"reason\":\"not-paired\",\"next\":\"pair\"}},\"result\":{\"state\":\"waiting\"}}"
+    },
+    {
+      "name": "a result with a method",
+      "ok": false,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v1\",\"id\":2,\"result\":{},\"method\":\"bye\",\"params\":{}}"
+    },
+    {
+      "name": "an error object with a method",
+      "ok": false,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v1\",\"method\":\"bye\",\"error\":{\"code\":-32000,\"message\":\"AUTH\",\"data\":{\"code\":\"AUTH\",\"reason\":\"not-paired\",\"next\":\"pair\"}}}"
+    },
+    {
+      "name": "error null alone",
+      "ok": false,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v1\",\"id\":2,\"error\":null}"
+    },
+    {
+      "name": "error as a string",
+      "ok": false,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v1\",\"id\":2,\"error\":\"AUTH\"}"
+    },
+    {
+      "name": "result null",
+      "ok": false,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v1\",\"id\":2,\"result\":null}"
+    },
+    {
+      "name": "result as an array",
+      "ok": false,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v1\",\"id\":2,\"result\":[]}"
+    },
+    {
+      "name": "none of the three",
+      "ok": false,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v1\",\"id\":2}"
+    },
+    {
+      "name": "a method that is not a string",
+      "ok": false,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v1\",\"method\":7,\"params\":{}}"
+    },
+    {
+      "name": "another protocol tag",
+      "ok": false,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v9\",\"id\":2,\"result\":{}}"
+    },
+    {
+      "name": "another JSON-RPC version",
+      "ok": false,
+      "line": "{\"jsonrpc\":\"1.0\",\"rpc\":\"gnomon-app:v1\",\"id\":2,\"result\":{}}"
+    },
+    {
+      "name": "a top-level array",
+      "ok": false,
+      "line": "[]"
+    },
+    {
+      "name": "not JSON",
+      "ok": false,
+      "line": "{"
+    },
+    {
+      "name": "error as an array",
+      "ok": false,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v1\",\"id\":2,\"error\":[]}"
+    },
+    {
+      "name": "result as a string",
+      "ok": false,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v1\",\"id\":2,\"result\":\"ok\"}"
+    },
+    {
+      "name": "a method that is null",
+      "ok": false,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v1\",\"method\":null,\"params\":{}}"
+    },
+    {
+      "name": "all three",
+      "ok": false,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v1\",\"id\":2,\"method\":\"bye\",\"params\":{\"why\":\"paused\"},\"result\":{},\"error\":{\"code\":-32000,\"message\":\"AUTH\",\"data\":{\"code\":\"AUTH\",\"reason\":\"not-paired\",\"next\":\"pair\"}}}"
+    },
+    {
+      "name": "a repeated error key with a result",
+      "ok": false,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v1\",\"id\":2,\"error\":null,\"result\":{\"state\":\"waiting\"},\"error\":{\"code\":-32000,\"message\":\"AUTH\",\"data\":{\"code\":\"AUTH\",\"reason\":\"not-paired\",\"next\":\"pair\"}}}"
+    },
+    {
+      "name": "an unknown extra field",
+      "ok": true,
+      "line": "{\"jsonrpc\":\"2.0\",\"rpc\":\"gnomon-app:v1\",\"id\":2,\"result\":{\"state\":\"waiting\"},\"futureField\":1}"
+    }
+  ]
+}

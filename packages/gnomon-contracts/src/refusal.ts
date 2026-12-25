@@ -182,6 +182,8 @@ export const SOCKET_REASON_ROUTES: Readonly<Record<string, { code: RefusalCode; 
   'no-shared-client-api': { code: 'UNSUPPORTED', gate: 'usage' },
   // auth (auth.ts) — AUTH unless noted
   'already-authenticated': { code: 'AUTH', gate: 'transport' },
+  // 8.4:app-link (#app-link): a paired app's kind on the main socket (the app socket is its own protocol)
+  'app-not-client': { code: 'AUTH', gate: 'transport' },
   'no-hello': { code: 'AUTH', gate: 'transport' },
   'nonce-used': { code: 'AUTH', gate: 'transport' },
   'nonce-expired': { code: 'AUTH', gate: 'transport' },
@@ -316,6 +318,8 @@ export const REVIEW_RESET_REFUSAL_REASONS = ['changed-since-shown', 'seed-change
  *     request.lease.enforce on a lease nothing in the kernel reads (an unknown resource).
  */
 export const LEASE_REFUSAL_REASONS = ['leased', 'lease-conflict', 'lease-cap', 'lease-cooldown', 'bad-target'] as const;
+/** 8.4:app-link (#app-link, spec §1.4 of the design): the human-side refusals of the app asks; the codes are in app.ts APP_REFUSAL_CODES. */
+export const APP_LINK_REFUSAL_REASONS = ['app-pairing-busy', 'app-limit', 'app-above-grant', 'app-unavailable', 'app-window'] as const;
 /** Additive: a client renders an unknown reason opaquely. */
 export const REFUSAL_REASONS = [
   ...VOICE_REFUSAL_REASONS,
@@ -332,6 +336,7 @@ export const REFUSAL_REASONS = [
   ...SESSION_HIDE_REFUSAL_REASONS,
   ...REVIEW_RESET_REFUSAL_REASONS,
   ...LEASE_REFUSAL_REASONS,
+  ...APP_LINK_REFUSAL_REASONS,
 ] as readonly string[];
 
 /** Which gate (and code) each reserved P8-D86–D88 reason rides on (§4.11). */

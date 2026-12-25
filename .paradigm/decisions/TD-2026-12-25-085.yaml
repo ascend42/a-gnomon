@@ -1,0 +1,25 @@
+id: TD-2026-12-25-085
+timestamp: '2026-12-25T07:47:43.246Z'
+title: 'Leaves are not built: they did not clearly beat lore and git'
+decision: >-
+  The leaf format and store are not built. Only the app key goes ahead from the sharing design. Sessions keep
+  sharing context through lore, tasks, decisions and git; a session still never sends a turn to another.
+rationale: >-
+  The founder's rule (TD-2026-12-25-301) was: if leaves do not clearly beat today's lore and git, build only the app's
+  key. In 36 runs leaves won 2 of 8 help tasks (3 with a wrong answer key corrected) where 6 were needed, with a median
+  token ratio of 0.87 where 0.80 was needed. Lore with git answered all 12 questions correctly. The test finds only a
+  large gain, so a small one is not ruled out. Details: .paradigm/research/gnomon-sharing/leaf-test/results.md
+participants:
+  - id: ascend
+    role: human
+    stance: supported
+  - id: loid
+    role: agent
+    stance: neutral
+symbols_affected:
+  - '#repo-room'
+status: active
+tags:
+  - leaves
+  - sharing
+  - experiment

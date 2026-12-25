@@ -73,7 +73,7 @@ describe('wireLoops({enabled:false}): the inert stub', () => {
     expect(timeouts).not.toHaveBeenCalled();
     expect(once).not.toHaveBeenCalled();
     expect([holdIdle.mock.calls.length, schedule.mock.calls.length, read.mock.calls.length, onCommit.mock.calls.length, append.mock.calls.length, check.mock.calls.length]).toEqual([0, 0, 0, 0, 0, 0]);
-    expect(Object.keys(w).sort()).toEqual(['brake', 'close', 'localConfigApplied', 'port', 'recovered']);
+    expect(Object.keys(w).sort()).toEqual(['brake', 'close', 'drained', 'localConfigApplied', 'port', 'recovered']);
     expect(await w.recovered).toBe(0);
     expect(await w.brake('repo')).toBe(0);
     expect(() => { w.localConfigApplied(); w.close(); }).not.toThrow();
@@ -115,6 +115,7 @@ function rig(port: { request: (...a: never[]) => Promise<unknown>; status: () =>
         s.phase = 'authenticated';
         s.principal = 'p:local/x';
         Object.assign(s, { principalKind: p.who.kind, deviceId: 'dev:local/mac', credential: p.who.credential });
+        if (p.who.credential === 'gui') Object.assign(s, { openedByApp: false }); // a page the person opened
         if (p.who.credential === 'gui') return { ok: true, credential: 'gui', principal: 'p:local/x', deviceId: 'dev:local/mac', via: 'launch', guiToken: 'g', commit: () => undefined, abort: () => undefined };
         return { ok: true, credential: 'device', principal: 'p:local/x', principalKind: p.who.kind, deviceId: 'dev:local/mac', keyId: 'k' };
       },

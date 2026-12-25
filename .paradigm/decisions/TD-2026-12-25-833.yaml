@@ -1,0 +1,35 @@
+id: TD-2026-12-25-833
+timestamp: '2026-12-25T08:32:03.721Z'
+title: Build the app key on feat/sharing
+decision: >-
+  Build the app link as designed in .paradigm/research/gnomon-sharing/app-key-design-2026-12-25.md, its section "Changes
+  from Aegis's re-check" winning. Defaults: names (project, title, branch) on; new repos shown; cards in a window an app
+  opened say "Open in Gnomon". Fixed, not settings: one password and a matching code to connect; key and program checked
+  every time and everything after encrypted; an app never sends text, approves or reads messages; show refused during a
+  password prompt; disconnecting immediate with no password; pairing, disconnecting, settings changes and refused keys
+  recorded; 16 KiB messages to Gnomon; only Gnomon's own window can widen what an app may do. The contract move
+  8.4:app-link also retires room.post, room.read, request.room.post, gnomon_room_post and gnomon_room_read.
+rationale: >-
+  The founder approved the plan, its defaults and the eight fixed rules on 2026-12-25 ("yes lets go with that"). Fixed
+  rules are the founder's explicit exceptions to "defaults, never immutable". Probes showed identity checks alone are
+  fooled by a borrowed connection (9 of 9), so the channel is encrypted and pairing uses a code. Aegis reviewed it
+  twice.
+participants:
+  - id: ascend
+    role: human
+    stance: supported
+  - id: architect
+    role: agent
+    stance: proposed
+  - id: security
+    role: agent
+    stance: supported
+symbols_affected:
+  - '#gnomon-contracts'
+  - '#identity'
+  - '#socket'
+status: active
+tags:
+  - app-link
+  - app-key
+  - contracts

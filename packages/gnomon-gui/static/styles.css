@@ -1457,7 +1457,7 @@ button.grp-tog:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .settings-body { overflow: auto; padding: 4px 14px 14px; display: flex; flex-direction: column; gap: 6px; }
 .settings-sec { border-bottom: 1px solid var(--rule); padding: 8px 0; }
 .settings-sec:last-child { border-bottom: 0; }
-.settings-h { margin: 4px 0 6px; font-size: var(--fs-reading); font-weight: 600; }
+.settings-h { margin: 4px 0 6px; font-size: var(--fs-reading); font-weight: 600; scroll-margin-top: 8px; }
 .settings-row { display: grid; grid-template-columns: minmax(160px, 220px) minmax(0, 1fr); column-gap: 12px; row-gap: 2px; align-items: center; padding: 4px 0; }
 .settings-label { color: var(--ink2); font-size: var(--fs-control); }
 .settings-row > .seg, .settings-row > .key, .settings-row > .settings-value { grid-column: 2; justify-self: start; }
@@ -2621,3 +2621,127 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .ck-wrap .ck-tick { font-size: var(--fs-label); color: var(--ink2); white-space: nowrap; align-self: center; }
 .ck-wrap .ck-tick-note { grid-column: 1 / -1; margin: 0 0 2px 16px; }
 .ck-wrap .ck-tickrow > .ck-diff { grid-column: 1 / -1; }
+
+/* #session-window (design 4b, screen F): the main app in session mode (the shell has .session-mode). It keeps the head
+   (title, state, Stop), the transcript, this session's pending cards, the strip and the composer; the rest is hidden here.
+   Only colour and rule change between the strip's states; the box keeps its size, so nothing moves on the first press. */
+.session-mode > .chrome, .session-mode .desk > .sessions, .session-mode .desk > .stack, .session-mode .workshop-col,
+.session-mode .workshop, .session-mode #board-turn, .session-mode .scrim, .session-mode .mode-wrap, .session-mode #taint-chip,
+.session-mode .more-wrap, .session-mode .rename-btn { display: none !important; }
+.session-mode .chead-meta > :is(.chead-backend, .chead-sep, .chead-when) { display: none; }
+.session-mode .chead-meta > .pink .chead-proj { position: static; width: auto; height: auto; clip-path: none; }
+.session-mode :where(.pinned) { max-height: 36vh; }
+.session-mode .pinned:empty { display: none; }
+.session-mode #transcript-title { unicode-bidi: isolate; }
+.session-mode .desk { grid-template-columns: minmax(0, 1fr) !important; padding: 0 !important; }
+.session-mode .desk > .transcript { border-right: 0; }
+.session-mode .sw-win-stop[hidden], .session-mode .sw-win-strip[hidden] { display: none; }
+/* M3: a key that is held (aria-disabled with data-sw-held) looks held; Open in Gnomon never does */
+[data-sw-held][data-sw-held], .session-mode .sw-win-stop[aria-disabled="true"] { color: var(--sec); border-color: var(--rule); box-shadow: none; cursor: default; } /* the main window marks its raised keys too. No fill of its own: every held key keeps the disabled look of its kind (F7) */
+/* the held composer has the softened edge in both windows: the gate sets data-sw-live on the shell (small window and the main window's strip) */
+[data-sw-live="false"] .composer { border-color: var(--rule); }
+.sw-win-stop { flex: none; }
+.sw-win-strip { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; box-sizing: border-box; flex: none; width: 100%; padding: 8px 20px; font: inherit; font-size: var(--fs-control); font-weight: 600; text-align: left; color: var(--ink); background: var(--fold); border: 0; border-top: 2px solid var(--ink); cursor: pointer; }
+.sw-win-strip:focus-visible { outline: 2px solid var(--key-edge); outline-offset: -2px; }
+.sw-win-strip[data-state="live"] { background: transparent; border-top-color: var(--rule); font-weight: 400; color: var(--sec); cursor: default; }
+.sw-win-strip[aria-disabled="true"] { color: var(--sec); cursor: default; }
+.sw-win-strip-title, .sw-win-strip-meta { unicode-bidi: isolate; overflow-wrap: anywhere; max-width: 100%; }
+.sw-win-strip-meta { font-size: var(--fs-label); font-weight: 400; color: var(--sec); }
+.session-mode .sw-win-strip, .session-mode .card-title, .session-mode .lt-presence, .session-mode .card-project { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.session-mode .card-title, .session-mode .lt-presence, .session-mode .card-project { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; unicode-bidi: isolate; }
+.session-mode [aria-disabled="true"]:not(.sw-win-strip) { cursor: default; }
+/* the card Open in Gnomon landed on has the design's ring, not the browser's (F8), after a click as well as a key (A4) */
+.card:focus-visible, .card[data-landed]:focus { outline: 2px solid var(--key-edge); outline-offset: 2px; }
+
+/* #gui-connected-apps (connected-apps-screens-2026-12-25): Settings › Connected apps and the pairing card. Its one device is
+   the board rail's graduated edge laid flat: under the code, and as the time left. No hue but the warning ink. */
+/* the code: six digits standing on the graduated edge (component board-rail's graduations, laid flat) */
+.ca-code { margin: 10px 0 8px; padding: 14px 0 0; border-top: 2px solid var(--ink); }
+.ca-code-n { display: grid; grid-template-columns: repeat(3, 1fr) 20px repeat(3, 1fr); padding: 0 6px; font-size: var(--ca-fs-code); line-height: 1; font-weight: 600; color: var(--ink); text-align: center; font-variant-numeric: tabular-nums; }
+.ca-code-r { height: 8px; margin-top: 12px; border-bottom: 2px solid var(--ink); background: repeating-linear-gradient(to right, var(--sec) 0 1px, transparent 1px 8px) left bottom / 100% 4px no-repeat; }
+:root { --ca-fs-code: 34px; } /* the one size outside the four steps: this code and nothing else */
+.ca-tell { margin: 0 0 8px; font-size: var(--fs-control); color: var(--ink); font-weight: 500; }
+.ca-pair-foot > .ca-tell { margin: 8px 0 0; }
+.ca-root > .sf-result { margin: 0 0 8px; }
+.ca-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; padding: 8px 0 0; border-top: 1px solid var(--rule); font-size: var(--fs-control); }
+.ca-facts dt { font-size: var(--fs-label); line-height: 18px; color: var(--sec); }
+.ca-facts dd { margin: 0; line-height: 18px; color: var(--ink2); overflow-wrap: anywhere; }
+.ca-warn { margin: 6px 0 0; font-size: var(--fs-label); font-weight: 500; color: var(--warn-ink); overflow-wrap: anywhere; }
+.settings-row > .ca-warn { grid-column: 2; margin: 4px 0 0; }
+.ca-id strong { font-weight: 600; color: var(--ink); }
+.ca-id { color: var(--sec); overflow-wrap: anywhere; }
+.card.ca-pair .card-keys { margin-top: 12px; }
+.card.ca-pair { --r: 0deg; }
+/* the wait: the same graduated edge, one long tick every ten seconds; the time that is gone is drawn faint */
+.ca-wait-r { --left: 100%; height: 10px; max-width: 384px; border-bottom: 1px solid var(--rule); background:
+  linear-gradient(var(--ink), var(--ink)) left bottom / var(--left) 2px no-repeat,
+  repeating-linear-gradient(to right, var(--sec) 0 1px, transparent 1px 32px) left bottom / 100% 10px no-repeat,
+  repeating-linear-gradient(to right, var(--sec) 0 1px, transparent 1px 8px) left bottom / 100% 4px no-repeat; }
+.ca-wait { margin: 0; font-size: var(--fs-reading); font-weight: 600; color: var(--ink); }
+.ca-time { font-variant-numeric: tabular-nums; }
+/* one app: a ruled row, never a card */
+.ca-app { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 2px 8px; padding: 10px 0; border-top: 1px solid var(--rule); align-items: start; }
+.ca-app-m { font-size: var(--fs-control); line-height: 28px; font-weight: 600; }
+.ca-app-n { margin: 0; font-size: var(--fs-control); line-height: 20px; padding: 4px 0; font-weight: 400; }
+.ca-app-k { display: flex; gap: 6px; }
+.ca-app > .meta, .ca-app > .ca-warn { grid-column: 2 / -1; margin: 0; font-size: var(--fs-label); }
+.ca-open { grid-column: 2 / -1; margin: 8px 0 4px; padding: 2px 0 2px 12px; border-left: 2px solid var(--ink); }
+.ca-h { margin: 0 0 2px; font-size: var(--fs-control); font-weight: 600; color: var(--ink); }
+.ca-h + .meta { margin: 0 0 8px; font-size: var(--fs-label); }
+.ca-h:not(:first-child) { margin-top: 18px; }
+/* the live list: ink is what the app gets, grey is only for you */
+.ca-proj { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 12px; min-height: 28px; font-size: var(--fs-control); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.ca-proj:not(:first-of-type) { margin-top: 8px; }
+.ca-proj .sf-keys { flex-wrap: nowrap; }
+.ca-mine, .ca-proj .ca-mine { color: var(--sec); font-weight: 400; }
+.ca-ses { display: grid; grid-template-columns: 14px 9ch minmax(0, 1fr) max-content; gap: 0 6px; padding: 2px 0; font-size: var(--fs-control); line-height: 18px; color: var(--ink2); overflow-wrap: anywhere; }
+.ca-ses > :last-child { font-size: var(--fs-label); }
+/* one setting: name | control | its range or its reason */
+.ca-set { display: grid; grid-template-columns: minmax(0, 220px) max-content minmax(0, 1fr); gap: 2px 12px; align-items: center; padding: 4px 0; font-size: var(--fs-control); color: var(--ink2); }
+.ca-set > .meta { font-size: var(--fs-label); overflow-wrap: anywhere; }
+.ca-set .field { width: 7ch; text-align: right; font-size: var(--fs-control); min-height: 28px; font-variant-numeric: tabular-nums; }
+.ca-set > .ca-ask { grid-column: 2 / -1; padding: 2px 0 6px; }
+.ca-ask p { margin: 0 0 6px; font-size: var(--fs-control); color: var(--ink); max-width: 60ch; }
+.ca-ask .mk { color: var(--warn-ink); font-weight: 600; }
+.ca-ask .sf-keys { margin-top: 0; }
+.ca-set.two { grid-template-columns: minmax(0, 250px) minmax(0, 1fr); padding: 0; }
+.ca-set.two > .sf-note { grid-column: 1 / -1; }
+.ca-unit { color: var(--sec); font-size: var(--fs-label); }
+/* a group of limits: one line that reads its own values, folded */
+.ca-grp { border-top: 1px solid var(--rule); }
+.ca-grp > summary { display: grid; grid-template-columns: 14px 232px minmax(0, 1fr); column-gap: 0; align-items: baseline; min-height: 32px; line-height: 32px; list-style: none; cursor: pointer; font-size: var(--fs-control); font-weight: 600; color: var(--ink); }
+.ca-grp > summary::-webkit-details-marker { display: none; }
+.ca-grp > summary::before { content: "▸"; color: var(--sec); font-weight: 400; }
+.ca-grp[open] > summary::before { content: "▾"; }
+.ca-grp > summary:hover { background: var(--fold); }
+.ca-grp > summary:focus-visible { outline: 2px solid var(--key-edge); outline-offset: -2px; }
+.ca-grp > summary .meta { font-size: var(--fs-label); font-weight: 400; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ca-past { color: var(--warn-ink); }
+.ca-grp > div { padding: 0 0 10px 14px; }
+/* untrusted names, titles, branches and identifiers keep their own direction */
+.ca-t { unicode-bidi: isolate; overflow-wrap: anywhere; }
+.ca-note { margin: 0; padding: 6px 14px; border-bottom: 1px solid var(--rule); font-size: var(--fs-control); font-weight: 600; color: var(--ink); }
+.ca-pair-at { max-width: 520px; margin: 8px 0 12px; }
+.card.ca-pair:focus-visible { outline: 2px solid var(--key-edge); outline-offset: 2px; }
+.ca-wait:focus { outline: none; }
+.ca-wait-t { margin-top: 4px; }
+.ca-app-n:focus { outline: none; }
+.ca-app-n:focus-visible { outline: 2px solid var(--key-edge); outline-offset: 2px; }
+.ca-app > .sf-result { grid-column: 2 / -1; margin: 0; }
+.ca-app.ca-connect { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.ca-fold { padding: 6px 0; }
+.ca-shared { border-top: 1px solid var(--rule); }
+.ca-root > .ca-set { padding-left: 0; }
+.ca-life { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ca-set > .ca-wide { grid-column: 2 / -1; }
+.ca-set > .sf-result, .ca-set > .sf-err { margin: 0; font-size: var(--fs-label); overflow-wrap: anywhere; }
+.ca-more { padding: 6px 0 0 20px; }
+.ca-cut { margin: 6px 0 0; }
+.ca-warn + .ca-facts { margin-top: 8px; }
+.ca-notice { margin: 0 0 10px; }
+.ca-notice > .sf-keys { margin-top: 4px; }
+.ca-root > .ca-shared { margin-top: 8px; }
+/* in the stack the pairing card is always whole: no card lies over its code, and it lies over none */
+.pile .card.ca-pair, .pile .card + .card.ca-pair, .pile .card.ca-pair + .card { margin-top: 10px; }
+.pile .card.ca-pair:first-child { margin-top: 0; }
+.pile .card.ca-pair { --r: 0deg; }

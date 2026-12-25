@@ -1,0 +1,65 @@
+{
+  "situation": "expired",
+  "description": "The grant ran out while connected: bye expired, then the connection closes.",
+  "handshake": "auth",
+  "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+  "appPublicKey": "BFd2+J28UngDeSG2d9zOzxZYdsI1R145SpqrAhCfTXw9dBRTNTgj/Mhd19BMPbGw9cjsiMUEFMqomZP+nKrTwZU=",
+  "frames": [
+    {
+      "reply": {
+        "method": "auth",
+        "result": {
+          "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+          "scopes": [
+            "show",
+            "view"
+          ],
+          "names": [
+            "branch",
+            "project",
+            "title"
+          ],
+          "limits": {
+            "batchMs": 250,
+            "showPerMinute": 6,
+            "maxSessions": 256
+          },
+          "gnomonVersion": "8.3.0"
+        }
+      }
+    },
+    {
+      "reply": {
+        "method": "view",
+        "result": {
+          "rev": 1,
+          "at": "2026-12-25T10:00:00.000Z",
+          "truncated": false,
+          "sessions": [
+            {
+              "alias": "s_00000000000000000000000001",
+              "project": {
+                "alias": "p_00000000000000000000000001",
+                "label": "project 1"
+              },
+              "agent": "claude",
+              "state": "idle",
+              "changedAt": "2026-12-25T10:00:00.000Z",
+              "title": "session 1",
+              "branch": "feat/example"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "notify": {
+        "method": "bye",
+        "params": {
+          "why": "expired"
+        }
+      }
+    }
+  ],
+  "after": "close"
+}

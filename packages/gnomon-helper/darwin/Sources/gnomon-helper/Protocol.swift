@@ -51,7 +51,12 @@ import Foundation
 /// 1.12.0 (TD-2026-11-30-560, G-HLP-05, G-HLP-06): `wrapper.identity` (WrapperIdentity.swift) — in `serve`, the peer token
 /// of the wrapper channel inherited as fd 3, read once at startup and fd 3 closed; answered to the verified kernel only.
 /// Same protocol, additive; the kernel asks only a helper >= 1.12.0 (HELPER_OP_MIN `wrapper.identity`).
-let gnomonHelperVersion = "1.12.0"
+/// 1.13.0 (app key build design, section 2.5 and 5 "Helper (2a)"): `gnomon-helper app-check` (AppIdentity.swift), a one-shot
+/// child with the app's socket as fd 3: check A (app.check.a, the peer's code: team, identifier, profile, cdhash, version)
+/// and check B (app.check.b, the peer token again), answered to the verified kernel only; and the `app-pair` row table
+/// (one gnomon-app-grant:v1 row, signed by the root key after a fresh presence). Same protocol, additive; the kernel asks
+/// app-check and signs app-pair only with a helper >= 1.13.0 (HELPER_OP_MIN `app-check`, ROW_TABLE_MIN_HELPER `app-pair`).
+let gnomonHelperVersion = "1.13.0"
 let helperProtocol = "gnomon-helper:v2"
 
 /// Bounds (attacker-growable inputs are capped before use).
@@ -381,6 +386,10 @@ func rowTableRefusal(cardKind: String, rows: [Json]) -> String? {
         // 1.11.0 (TD-2026-10-29-340/-894, G-HLP-04): the global Touch ID switch signs exactly one mode row
         guard kinds == [presenceModeSchema] else { return "a presence.mode signs exactly one gnomon-presence-mode:v1 row" }
         return presenceModeRowRefusal(rows[0])
+    case "app-pair":
+        // 1.13.0 (app key build design, section 1.3 and 5): a pairing signs exactly one gnomon-app-grant:v1 row, after a fresh presence
+        guard kinds == [appGrantSchema] else { return "an app pairing signs exactly one gnomon-app-grant:v1 row" }
+        return appGrantRowRefusal(rows[0])
     case "log.quarantine":
         // 1.11.0 (Aegis S1 H2): moving the anchor to another log with no genesis row takes a root decision
         guard kinds == [logQuarantineSchema] else { return "a log.quarantine signs exactly one gnomon-log-quarantine:v1 row" }
@@ -672,6 +681,8 @@ func rowShown(_ r: Json, compactCaps: Bool) -> String? {
     case presenceModeSchema:
         guard let m = s("mode") else { return nil }
         return m == "off" ? "Touch ID OFF: every approval becomes a click (root actions keep Touch ID)" : "Touch ID ON"
+    case appGrantSchema:
+        return appGrantRowShown(r)
     case logQuarantineSchema:
         guard let f = r["from"] as? Json, let fl = f["logId"] as? String, let fs = jsonWhole(f["seq"]), let fh = f["hash"] as? String, let to = s("to") else { return nil }
         return "QUARANTINE log \(fl) at seq \(fs) \(fh.prefix(19)) and anchor the new log \(to)"

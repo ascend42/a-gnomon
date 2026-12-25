@@ -158,6 +158,25 @@ components:
       (pin, inverse via test/linked-sessions-delta.ts with CLIENT_API_ID_8_2_5, an 8.2.5
       client's reading, every shape); withoutAutoWork825Delta strips it first, so every
       older inverse still holds.
+    app-link-contract: >-
+      8.4:app-link (TD-2026-12-25-833, spec §3.11; the arc's ONE clientApiId move, contracts first:
+      sha256:ce3c510fc82db2b28c0af83b722954e1c7fac529bc763be4addf8236a0b36179 ->
+      sha256:56c5620fe2a69a091a71192caa6e4498ce9079878e389f3cca59c075833f6077; kitId and modAbiId
+      unchanged; the protocol's APP_API_ID sha256:c4951eb76962d3ed5b6752f4f875a025200ef6c7e6178c76603273961a96347b
+      is pinned in schemas/app-api.ids.json and is not a clientApiId input). The paired-app rows and
+      asks (app.ts; event.ts TABLE spreads; step 3 adds request.app.notice{seen: revokes-damaged}, answered {} with no row,
+      noticeAsk in the descriptor, and the app.revoked reason not-delivered with by null: a grant whose row landed but whose app
+      was not told, or whose append reported failure), card kind app-pair (hand-only), principal kind app, id
+      prefix app:, the app column of every verb (false), refusal reasons app-not-client and the five
+      section 1.4 reasons, hello feature apps, status.apps, descriptor apps. The retired names
+      room.post, room.read, request.room.post, gnomon_room_post and gnomon_room_read are gone from
+      the registry, the tools and rooms.reserved. Tests: test/app-link-contracts.test.ts (pins,
+      inverse via test/app-link-delta.ts, the rows, the settings table, the layouts and vectors,
+      non-canonical base64); withoutLinkedSessionsDelta calls withoutAppLinkDelta first, so every
+      older inverse still holds. Every pinned id in the tests moved to the new clientApiId. The
+      kernel abiId moved too (sha256:5603a16e…, packages/gnomon/test/abi.ids.json): the verbs'
+      access column is part of ABI_ID. The GUI bundle is re-embedded (packages/gnomon/src/kernel/
+      web/gui-bundle.ts) and its pin literal in packages/gnomon/test/web-units.test.ts moved.
     session-panel-contract: >-
       8.2:session-panel (T-2026-11-29-005, folded into the unreleased 8.2.3
       clientApiId move: sha256:b9d4e4ba81bedba11377f475643e50143537646eb1f9fc61d2caa948b4239065
@@ -1117,9 +1136,8 @@ components:
       a subtree with one trailing slash, repo-relative, NFC) and isRoomFilePath. A room.overlap
       with no path is one for a file no row can name; ROOM_HEAD_UNNAMED is the head of a
       branch the room cannot name, and such a room.lane carries no branch. The phase 2
-      names (ROOM_RESERVED_KINDS, ROOM_RESERVED_TOOLS) are constants only: never served,
-      never in a tools list. ROOMS_DESCRIPTOR rides CLIENT_API_DESCRIPTOR.rooms. Imports
-      nothing from event.ts.
+      names were retired by 8.4:app-link (contract-app-link), so the constants are gone.
+      ROOMS_DESCRIPTOR rides CLIENT_API_DESCRIPTOR.rooms. Imports nothing from event.ts.
     path: src/room.ts
     type: module
     tags: [gnomon, contracts, linked-sessions, repo-room, paradigm-8]
@@ -1148,3 +1166,54 @@ components:
     tags: [gnomon, contracts, linked-sessions, config-prefs, paradigm-8]
     tests:
       - test/linked-sessions-contracts.test.ts
+  contract-app-link:
+    description: >-
+      8.4:app-link (spec §3.11, TD-2026-12-25-833): the shapes of #app-link, contracts only.
+      The kernel rows grant.app, app.revoked, app.connected, app.refused, app.shown and
+      app.settings, and the human asks request.app.pair, request.app.revoke, request.app.settings
+      and request.app.window, checked by checkAppKindPayload (event.ts validateKindPayload).
+      request.app.view{appId} is the human's read: it is NOT an event kind and writes no row
+      (routed like request.local.probe and the folder picker, answered before any append);
+      validateAppViewRequest checks its payload and validateAppView checks the answer
+      {view, projects, sessions}, with the closed held reasons, limits and project cross-check.
+      The grant is a closed row with a required schemaVersion gnomon-app-grant:v1 (appId,
+      publicKey, binding, transport, scopes, names, until (UTC, at most milliseconds, the
+      kernel's APP_UNTIL), cardId, createdAt, logId: R4's log), checked against the helper's
+      vectors (packages/gnomon-helper/test-vectors/app-grant-vectors.json). The binding kind
+      hardware-key and the transport bridge are reserved and refused; the gate ^bridge-paired
+      is reserved. The settings table of design §3 (APP_SETTINGS): one row per setting with its
+      default, normal and warned ranges, the scopes that may store it and its narrowing;
+      appSettingAllowed, appSettingWarned and appSettingNoWider are the checks; pairLife is
+      whole days 1..365 or until-disconnected (no never). request.app.settings' set takes null
+      to clear a key the scope may store; an empty set is refused. status.apps.lastPairing
+      (validateAppLastPairing) and the app-pair card's hashed detail keys (validateAppPairDetail)
+      are published. The closed refusal reasons (APP_REFUSAL_CODES). The protocol gnomon-app:v1
+      (APP_PROTOCOL_DESCRIPTOR: messages with their encryption, the server shapes, patterns
+      including the project alias p_ and the session alias s_, error codes, frame limits, the
+      vectors), hashed to APP_API_ID. The pure byte layouts: the commit, server and client
+      preimages, the cert and kernel pins, the serverKeyId (the kernel's ed25519KeyId text, tested
+      in packages/gnomon/test/app-link-doors.test.ts), the key info strings, the pairing code, the
+      frame nonce and the frame line. Base64 is standard with padding and only canonical forms
+      pass (isCanonicalAppBase64, R5). The protocol names: each hello entry is name:vN
+      (APP_PROTOCOL_NAME_PATTERN), the request and notification methods and the -32000 error code
+      (APP_REQUEST_METHODS, APP_NOTIFICATION_METHODS, APP_RPC_ERROR_CODE; kernel/apps/protocol.ts
+      holds the same lists, tested in packages/gnomon/test/app-link-doors.test.ts). Session agent
+      is open for readers (known claude and local, at most 32). status.apps.settings entries
+      (validateAppsSettings: values and caps checked on the settings table). The app.settings row may carry
+      optional caps (the same check; untrusted narrowing values carried forward, never the scope's own);
+      request.app.settings may carry keepWider: true, only at scope all (absent is the default). The ask
+      has no answer shape, so no list of cleared scopes is published.
+      bye{why: paused} (APP_BYE_WHYS, APP_PAUSED_RETRY_MS 60 s); the error reasons are the union APP_ERROR_REASONS
+      the encoder reads (app-limit included); no-shared-protocol's next (appNoSharedProtocolNext).
+      request.app.window's open-main may carry cardId (card:<ULID>); gui.open{hsid, cardId?} (validateGuiOpen,
+      the main page only, never an approval); status.apps.busy = attempts (validateAppsBusy). status.apps.notice = revokes-damaged (validateAppsNotice): the pending-revoke store was damaged; cleared by the person's next disconnect, never by itself.
+      Every APP_SETTINGS row has a class (access | choice | global; appSettingClassOf, the descriptor's
+      settings.classes), equal to kernel/apps/settings.ts APP_SETTING_CLASS (tested in the kernel). gui.show's params
+      (validateGuiShow): they inform the page; the kernel enforces the mark. On an encrypted
+      not-paired the app keeps its key and id until the person reconnects. No node:crypto here (ids.ts). Nothing here serves a request;
+      the gates ^app-paired, ^app-scope and ^app-window are not yet served.
+    path: src/app.ts
+    type: module
+    tags: [gnomon, contracts, app-link, paradigm-8]
+    tests:
+      - test/app-link-contracts.test.ts

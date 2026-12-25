@@ -28,6 +28,7 @@ import { BLOCK_SAFE_COMMANDS } from './commands.js';
 import { cardContentHash } from './card-hash.js';
 import { cardTextLines, FIELD_BODY_PREFIX, isCleanCardText, oneLinePerText, textNodeLines } from './card-lines.js';
 import { localHm, sheetClock } from './clock.js';
+import { ANSWER_CARD_LINE, APP_OPENED_CARD_LINE, NON_APPROVING_DECISIONS, cardNoteShown, type WindowMark } from './session-window.js';
 import { OUTSIDE_CARD, outsideCardKeys, outsideRaised, rewindRefusedLines, type OutsideCardKey } from './outside.js';
 import { askComplete, askSubmitLabel, renderAskPicker } from './ask-card.js';
 import { repinFace, repinPresence } from './mcp-outside.js';
@@ -70,7 +71,7 @@ export interface MiniEl {
 
 // h2/h3 are for the GUI's own sheet titles and section heads (trusted strings). If markdown ever gains headings,
 // render them as a styled p or strong, never h2/h3: model text must not enter the page outline (Aegis).
-const ALLOWED_TAGS = new Set(['form', 'input', 'label', 'fieldset', 'legend', 'div', 'span', 'p', 'pre', 'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'em', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'button', 'progress', 'header', 'section', 'strong', 'code', 'kbd', 'small', 'details', 'summary', 'h2', 'h3']);
+const ALLOWED_TAGS = new Set(['form', 'input', 'label', 'fieldset', 'legend', 'div', 'span', 'p', 'pre', 'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'em', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'button', 'progress', 'header', 'section', 'strong', 'code', 'kbd', 'small', 'details', 'summary', 'h2', 'h3', 'h4', 'h5']);
 const SAFE_ATTR = /^(class|role|title|aria-[a-z-]+|data-[a-z-]+|value|max|tabindex|type|name|placeholder|maxlength)$/;
 
 /** Element with sanitized text children. Attributes are allowlisted and never URL/handler-bearing. */
@@ -428,6 +429,18 @@ export interface CardView {
   netRun?: NetRunFace | null;
   /** #gui-net-guard (Luna D9 §11): the highlight line when the session tried network and was refused */
   refusedLine?: { text: string; title: string } | null;
+  /** #session-window (screen F): the small window's mark; when another app opened it and approving there is off, no approving key is drawn */
+  appWindow?: WindowMark | null;
+}
+
+/** #session-window: the card an app-opened small window draws. The decisions that do not approve stay (deny, reject, stop: W3); every approving one and approving choice is off. */
+function appWindowView(v: CardView): CardView {
+  return { ...v, decisions: v.decisions.filter((d) => NON_APPROVING_DECISIONS.includes(d)), prefixOptions: null, editScopes: null, gitVerb: null, toolScope: null, voice: null, ask: null, askPicks: null, netRun: null };
+}
+
+/** #session-window: the one key that brings up the main window on this card's session (it approves nothing). */
+export function openMainKey(doc: MiniDoc, cardId: string): MiniEl {
+  return h(doc, 'button', { class: 'key key-words', type: 'button', 'data-open-main': '', 'data-card-id': cardId }, 'Open in Gnomon');
 }
 
 /** #gui-net-guard: what the failed-restart card's face needs beyond the kernel's lines (display only). */
@@ -945,6 +958,8 @@ export const ROOT_CLASS_BY_KIND: Readonly<Record<string, readonly string[]>> = O
   install: ['install'], 'api-token': ['use-api-token'], grant: ['allow'], 'peer-pair': ['accept'],
   // 8.0:loops: trusting a loop is root class (gnomon-loops.md §3.1)
   'loop-trust': ['allow'],
+  // #gui-connected-apps: connecting an app is root class; its card has a face of its own (ui/apps-panel.ts)
+  'app-pair': ['accept'],
 });
 
 export interface RootRowsView {
@@ -1410,8 +1425,12 @@ function argEl(doc: MiniDoc, arg: string): MiniEl {
  * claim-mismatch card's whole body (its red warning is never collapsed). What the disclosure holds: the full requester
  * and session, the kernel-composed body lines, and a requester's own words (labelled as theirs).
  */
-export function renderCard(ctx: RenderCtx, v: CardView, block0: unknown): MiniEl {
+export function renderCard(ctx: RenderCtx, v0: CardView, block0: unknown): MiniEl {
   const { doc } = ctx;
+  // #session-window: an app-opened small window (approving there off) draws Open in Gnomon and Deny, never a key that approves
+  const appWin = !!v0.appWindow?.openedByApp; // Open in Gnomon is drawn in every app-opened window, approving on or off
+  const appHeld = v0.appWindow ? cardNoteShown(v0.appWindow) : false;
+  const v = appHeld ? appWindowView(v0) : v0;
   const block = KERNEL_TITLED_KINDS.has(v.kind) ? oneLinePerText(block0) : block0;
   if (v.kind === 'outside-text' && v.outsideText) return renderOutsideTextCard(ctx, v, v.outsideText, block);
   if (v.kind === 'session-reset' && v.sessionReset) return renderSessionResetCard(ctx, v, v.sessionReset);
@@ -1429,7 +1448,7 @@ export function renderCard(ctx: RenderCtx, v: CardView, block0: unknown): MiniEl
   const loud = v.flags.includes('claim-mismatch');
   // S1 ink keys: the first non-deny decision is the filled primary key (.key.pri); never on a claim-mismatch card,
   // where Deny stays the default focus and nothing is filled
-  const pri = loud ? null : (keys.find((d) => d !== 'deny') ?? null);
+  const pri = loud || appHeld ? null : (keys.find((d) => d !== 'deny') ?? null); // A1: an app-opened window draws its Reject and Stop plain
   const scoped: 'command' | 'edit' | 'remote' | 'tool' | null = brokered ? (toolScope ? 'tool' : null) : v.prefixOptions?.length ? 'command' : v.editScopes?.length ? 'edit' : v.gitVerb?.verb === 'git.push' && v.gitVerb.slug ? 'remote' : null;
   const { title, body } = splitCardBlock(block, v.kind, loud);
   const quoted = !loud && !KERNEL_TITLED_KINDS.has(v.kind);
@@ -1562,7 +1581,7 @@ export function renderCard(ctx: RenderCtx, v: CardView, block0: unknown): MiniEl
     nr ? h(doc, 'div', { class: 'card-body kernel-owned nr-body' }, h(doc, 'code', { class: 'host-cmd nr-cmd' }, nr.command), h(doc, 'p', { class: 'nr-hosts' }, nr.hosts), nr.refused ? h(doc, 'p', { class: `nr-hosts${hl ? ' hl-mark' : ''}` }, nr.refused) : null, nr.folder ? fenceBox(nr.folder, NR_FENCE.folder) : null, nr.markNames ? fenceBox(nr.markNames, NR_FENCE.names) : null) : null,
     nr ? moreEl : null,
     taintLine ? h(doc, 'span', { class: 'k-line kernel-owned taint-line' }, taintLine) : null,
-    f8Line ? h(doc, 'span', { class: 'k-line kernel-owned f8-line', title: F8_TITLE }, f8Line, ' · ', h(doc, 'button', { class: 'key quiet in-text', type: 'button', 'data-file-review': v.hsid ?? '' }, F8_KEY)) : null,
+    f8Line ? h(doc, 'span', { class: 'k-line kernel-owned f8-line', title: F8_TITLE }, f8Line, appHeld ? null : ' · ', appHeld ? null : h(doc, 'button', { class: 'key quiet in-text', type: 'button', 'data-file-review': v.hsid ?? '' }, F8_KEY)) : null,
     capped ? h(doc, 'small', { class: 'meta card-arg-capped' }, `the command is longer than ${TITLE_ARG_MAX} characters: the kernel's card below`) : null,
     gitWarn ? h(doc, 'p', { class: 'card-warn kernel-owned' }, gitWarn) : null,
     // TD-2026-10-19-063: a claim-mismatch card's body (its red first line) is never collapsed; Aegis H1: nor a card
@@ -1582,6 +1601,7 @@ export function renderCard(ctx: RenderCtx, v: CardView, block0: unknown): MiniEl
       doc,
       'div',
       { class: 'card-keys' },
+      ...(appWin ? [openMainKey(doc, v.cardId)] : []),
       // Mika C6'b2-2 #2: a brokered card's flag chips sit on their own line (flagsEl, above), so its key row stays Allow · Deny · Always ▾
       ...(flagRow ? [] : v.flags.map((f) => flagChip(doc, f))),
       ...keys.map((d) =>
@@ -1597,12 +1617,13 @@ export function renderCard(ctx: RenderCtx, v: CardView, block0: unknown): MiniEl
               return h(doc, 'button', { class: `${d === pri ? 'key pri' : 'key'}${words ? ' key-words' : ''}`, type: 'button', 'data-decision': d, 'data-card-id': v.cardId, ...(name ? { 'aria-label': name } : {}), ...(d === 'allow' && allowSays ? { 'aria-description': allowSays } : {}), ...(loud && d === 'deny' ? { 'data-default': 'true' } : {}), ...(ask && d === 'answer' && !askComplete(ask, v.askPicks ?? new Map()) ? { 'aria-disabled': 'true', title: 'answer every question first' } : {}) }, words ?? (ask && d === 'answer' ? askSubmitLabel(ask) : d === 'allow' ? allowWord : d));
             })(),
       ),
-      keys.length ? null : h(doc, 'small', { class: 'meta' }, v.decidable ? 'no verified decision keys' : `not decidable here (state ${v.state})`),
+      keys.length || appHeld ? null : h(doc, 'small', { class: 'meta' }, v.decidable ? 'no verified decision keys' : `not decidable here (state ${v.state})`),
     ),
     scoped && keys.includes('always') ? alwaysChoices(doc, v, scoped, alwaysCost) : null,
     // Mika 824 M4: the re-pin card's presence is the kernel's own line (it names Use the new words, not Allow)
-    gnomonFam && keys.length ? h(doc, 'div', { class: 'lt-presence' }, (repin ? repinPresence(kernelTextLines(block)) : null) ?? LOCAL_PRESENCE_LINE) : null,
-    (nr || nrBody) && keys.length ? h(doc, 'div', { class: 'lt-presence' }, NET_RUN_KEYS.presenceTouch) : null,
+    gnomonFam && keys.length && !appHeld ? h(doc, 'div', { class: 'lt-presence' }, (repin ? repinPresence(kernelTextLines(block)) : null) ?? LOCAL_PRESENCE_LINE) : null,
+    (nr || nrBody) && keys.length && !appHeld ? h(doc, 'div', { class: 'lt-presence' }, NET_RUN_KEYS.presenceTouch) : null,
+    appHeld ? h(doc, 'div', { class: 'lt-presence' }, v.kind === 'ask-user' ? ANSWER_CARD_LINE : APP_OPENED_CARD_LINE) : null,
     // the contentHash line stays on every card: quiet, one line, the full hash in title=
     h(doc, 'small', { class: 'meta content-hash', title: `contentHash ${v.contentHash}` }, `contentHash ${v.contentHash.slice(0, 23)}…`),
     h(doc, 'details', { class: 'card-details' }, h(doc, 'summary', { class: 'meta' }, 'details'), h(doc, 'p', { class: 'meta card-who' }, who), hashLine ? h(doc, 'p', { class: 'meta card-hashes' }, hashLine) : null, bodyShown ? null : bodyEl, bodyShown || nr ? null : moreEl),
@@ -1812,6 +1833,9 @@ function renderOutsideTextCard(ctx: RenderCtx, v: CardView, o: OutsideTextView, 
   const cont = k.keys.find((x) => x.decision === 'continue');
   const resets = k.keys.filter((x) => x.decision !== 'continue');
   const refusedRow = o.refused ? `Rewind isn’t available here: the saved conversation changed after ${localHm(o.since ?? o.at) || 'the outside text came in'}.` : k.rewindGone;
+  // #session-window (M6): an app-opened window draws Open in Gnomon first; with approving off it draws no choice of its own
+  const appWin = !!v.appWindow?.openedByApp;
+  const appHeld = !!v.appWindow && cardNoteShown(v.appWindow);
   return h(
     doc,
     'section',
@@ -1827,8 +1851,10 @@ function renderOutsideTextCard(ctx: RenderCtx, v: CardView, o: OutsideTextView, 
     cause ? h(doc, 'span', { class: 'k-line kernel-owned taint-line' }, cause) : null,
     h(doc, 'div', { class: 'card-body kernel-owned' }, ...lead.map((l, i) => h(doc, 'p', { class: i === 0 ? 'ot-lead' : 'ot-next' }, l)), ...body.map((l) => h(doc, 'p', null, l))),
     h(doc, 'small', { class: 'meta card-raised' }, outsideRaised(o.at, o.held)),
-    h(doc, 'div', { class: 'card-keys' }, cont ? keyEl(cont) : null, keys.length ? null : h(doc, 'small', { class: 'meta' }, v.decidable ? 'no verified decision keys' : `not decidable here (state ${v.state})`)),
-    resets.length || refusedRow
+    h(doc, 'div', { class: 'card-keys' }, appWin ? openMainKey(doc, v.cardId) : null, appHeld ? null : cont ? keyEl(cont) : null, appHeld || keys.length ? null : h(doc, 'small', { class: 'meta' }, v.decidable ? 'no verified decision keys' : `not decidable here (state ${v.state})`)),
+    appHeld && refusedRow ? h(doc, 'div', { class: 'always-row ot-gone' }, h(doc, 'span', { class: 'always-note' }, refusedRow)) : null,
+    appHeld ? h(doc, 'div', { class: 'lt-presence' }, ANSWER_CARD_LINE) : null,
+    !appHeld && (resets.length || refusedRow)
       ? h(doc, 'div', { class: 'always-choices open ot-choices', role: 'group', 'aria-label': OUTSIDE_CARD.group },
           h(doc, 'span', { class: 'always-h' }, OUTSIDE_CARD.group),
           ...k.keys.filter((x) => x.decision === 'rewind' && !o.refused).map((x) => h(doc, 'div', { class: 'always-row' }, keyEl(x), ...noteEl(x))),
@@ -1859,6 +1885,9 @@ function renderNetGuardResumeCard(ctx: RenderCtx, v: CardView, o: NetGuardResume
   const rows = keys.filter((x) => x.decision !== 'deny');
   const leave = keys.find((x) => x.decision === 'deny');
   const title = resumeTitle(o.sessionName);
+  // #session-window (M6): Open in Gnomon first; with approving off the window draws Leave it stopped only (Deny is its own)
+  const appWin = !!v.appWindow?.openedByApp;
+  const appHeld = !!v.appWindow && cardNoteShown(v.appWindow);
   return h(
     doc,
     'section',
@@ -1872,13 +1901,16 @@ function renderNetGuardResumeCard(ctx: RenderCtx, v: CardView, o: NetGuardResume
     h(doc, 'p', { class: 'card-title wraps', title }, title), // Mika 824 S3: the title wraps, never cut twice
     h(doc, 'span', { class: 'k-line kernel-owned' }, resumeKLine(o.at, o.why)),
     h(doc, 'div', { class: 'card-body kernel-owned' }, o.resumeFailed ? h(doc, 'p', { class: 'ot-lead' }, `The resumed session didn’t start: ${o.resumeFailed}. The session is still stopped.`) : null, h(doc, 'p', null, RESUME_CARD.body)),
-    keys.length
+    appWin ? h(doc, 'div', { class: 'card-keys' }, openMainKey(doc, v.cardId)) : null,
+    appHeld && o.rewindGone ? h(doc, 'div', { class: 'always-row ot-gone' }, h(doc, 'span', { class: 'always-note' }, o.rewindGone)) : null,
+    appHeld ? null : keys.length
       ? h(doc, 'div', { class: 'always-choices open ot-choices', role: 'group', 'aria-label': 'how to go on' },
           ...rows.filter((x) => x.decision === 'rewind').map((x) => h(doc, 'div', { class: 'always-row' }, keyEl(x), ...noteEl(x))),
           o.rewindGone && !keys.some((x) => x.decision === 'rewind') ? h(doc, 'div', { class: 'always-row ot-gone' }, h(doc, 'span', { class: 'always-note' }, o.rewindGone)) : null,
           ...rows.filter((x) => x.decision !== 'rewind').map((x) => h(doc, 'div', { class: 'always-row' }, keyEl(x), ...noteEl(x))))
       : h(doc, 'small', { class: 'meta' }, v.decidable ? 'no verified decision keys' : `not decidable here (state ${v.state})`),
     leave ? h(doc, 'div', { class: 'card-keys ng-leave' }, keyEl(leave)) : null,
+    appHeld ? h(doc, 'div', { class: 'lt-presence' }, APP_OPENED_CARD_LINE) : null,
     h(doc, 'small', { class: 'meta content-hash', title: `contentHash ${v.contentHash}` }, `contentHash ${v.contentHash.slice(0, 23)}…`),
     h(doc, 'div', { class: 'bar', 'aria-hidden': 'true' }, h(doc, 'span', { class: 'bar-i' })),
     h(doc, 'span', { class: 'stamp', 'aria-hidden': 'true' }, ''),
@@ -1904,7 +1936,8 @@ function renderSessionResetCard(ctx: RenderCtx, v: CardView, r: { text: string; 
       h(doc, 'span', { class: 'chip card-voice kernel-owned' }, 'hand only')),
     h(doc, 'p', { class: 'card-title', title: r.title }, r.text), // S18 (Mika 825): the cut face, the whole title in title=
     h(doc, 'span', { class: 'k-line kernel-owned' }, r.kLine),
-    h(doc, 'div', { class: 'card-keys' }, h(doc, 'button', { class: 'key pri', type: 'button', 'data-reset-review': v.hsid ?? '', 'data-card-id': v.cardId }, 'Review')),
+    h(doc, 'div', { class: 'card-keys' }, v.appWindow?.openedByApp ? openMainKey(doc, v.cardId) : null, v.appWindow && cardNoteShown(v.appWindow) ? null : h(doc, 'button', { class: 'key pri', type: 'button', 'data-reset-review': v.hsid ?? '', 'data-card-id': v.cardId }, 'Review')),
+    v.appWindow && cardNoteShown(v.appWindow) ? h(doc, 'div', { class: 'lt-presence' }, APP_OPENED_CARD_LINE) : null,
     h(doc, 'small', { class: 'meta content-hash', title: `contentHash ${v.contentHash}` }, `contentHash ${v.contentHash.slice(0, 23)}…`),
     h(doc, 'span', { class: 'stamp', 'aria-hidden': 'true' }, ''),
   );

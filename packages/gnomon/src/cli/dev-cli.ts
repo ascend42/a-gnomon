@@ -131,7 +131,7 @@ export async function startDevKernel(home: string, opts: DevHomeOptions & DevUpD
   // a click (platform/win32/approvals.ts). darwin dev homes keep refusing approvals until M1.3, as before.
   const wired = (opts.platform ?? process.platform) === 'win32' && !opts.start ? await ensureDevApprovals(dev.home, dev.root, dev.device.principalId, undefined, { presence: true }) : null;
   const approvals = wired?.approvals ?? null;
-  const handle = await start({ home: dev.home, kernelSigner: dev.kernel, rootAuthority: dev.root, ...(approvals ? { approvalsKey: approvals } : {}), ...(opts.idleMs !== undefined ? { idleMs: opts.idleMs } : {}) });
+  const handle = await start({ home: dev.home, developmentHome: true, kernelSigner: dev.kernel, rootAuthority: dev.root, ...(approvals ? { approvalsKey: approvals } : {}), ...(opts.idleMs !== undefined ? { idleMs: opts.idleMs } : {}) });
   const k = await attachInProcess(handle, { home: dev.home, clientName: 'gnomon-dev-up', kernelKey: dev.kernelKey, credential: dev.device });
   return { ...k, dev, approvals: approvals !== null, ...(wired ? { approvalsHelper: wired.helper, presence: wired.presenceState } : {}) };
 }

@@ -1,0 +1,43 @@
+version: 1.0.0
+description: '@a-company/gnomon-app: the app side of gnomon-app:v1, for any app. Its own version (1.0.0), outside the Gnomon lockstep; zero runtime dependencies; not private and not published (the founder publishes).'
+components:
+  gnomon-app-package:
+    description: '#gnomon-app-package (design 6; package.json). The packaged app side of gnomon-app:v1: the kernel''s #app-channel and #app-protocol bundled from their one source (never copied); validators and TypeScript types generated from the contracts (src/generated/messages.ts, schemas/); vectors and recorded fixtures; gnomon-app-replay (a throwaway-keyed Gnomon on a socket path the caller gives, refusing ~/.gnomon in any letter case or through a symlink); and a CryptoKit-only Swift implementation with the live peer. The declarations (dist/index.d.ts) import no contract package. The file list is an allowlist (pack.test.ts).'
+    file: packages/gnomon-app/package.json
+    tests:
+      - packages/gnomon-app/test/gnomon-app.test.ts
+      - packages/gnomon-app/test/pack.test.ts
+      - packages/gnomon-app/test/client.test.ts
+      - packages/gnomon-app/test/client-ends.test.ts
+      - packages/gnomon-app/test/fixture-rules.test.ts
+      - packages/gnomon-app/test/readme.test.ts
+      - packages/gnomon-app/test/replay-cli.test.ts
+      - packages/gnomon-app/test/validate.test.ts
+      - packages/gnomon/test/app-channel.test.ts
+      - packages/gnomon/test/app-protocol.test.ts
+    traps:
+      - 'The channel and the protocol are bundled from packages/gnomon/src/kernel/apps: edit them there, never in a copy. Run npm run build after any change, or the bundle and the schemas are stale.'
+      - 'Vectors, fixtures and schemas are generated: regenerate them after a contract change, and keep the Swift package in step.'
+      - 'Do not publish: the founder publishes. A packed file for an app under development is made with npm pack, and its allowlist is in pack.test.ts.'
+      - Never set allowKernelPin in a release build of an app.
+      - 'The app client (src/client.ts, GnomonApp and HeldView) keeps the list by the rules the kernel follows (view.ts, connection.ts). Change the rules with the kernel and the fixtures and client tests together; the README states them.'
+      - 'THE RULE of the client (round 2): one state machine per connection (Connection in src/client.ts) holds ONE end. The end is kept in a field and delivered exactly once to every end listener, however late the listener is added (a late one is called on the next tick). Every promise the connection handed out settles at that end (pair, signIn, show, firstList, the handshake waiter). Each listener runs isolated: a throw goes to onListenerError and stops nothing else. Every error is a GnomonAppError that carries its end. Nothing ends a connection except through end(); a new path that closes the socket must call end() first. onChange is the same rule for the list: a listener is called on the next microtask with the list as it is then (so a list that arrived with the first answer is never told to nobody), then after each change and reset, and never after the end. No test may assume that a listener sees only the changes that come after its own registration: a test waits for the final list and asserts the last word.'
+      - 'The reconnect table is reconnectAfter in src/client.ts, and it is the only table. Every reason in it is written in the README and checked by client-ends.test.ts. A new end or reason goes in the table and the README together.'
+      - 'The limits (GNOMON_APP_LIMITS: handshakeMs 45 s, showMs 30 s) are defaults the app can change. The show bound is 15 s, the sum of the kernel constants APP_SOCKET_LIMITS.heldShowMs, SHOW_OPEN_WINDOW_MS and SHOW_RAISE_ANSWER_MS, and client-ends.test.ts checks it against those constants: a kernel change there moves the README and the default.'
+      - 'THE PHASE RULE (round 3, P1): readGnomonLine takes the phase, and a plain line is read only as the answer to hello (a result or an error) and as an ERROR answering step 3 (unauthenticated: never store anything on it, never delete the key or the pairing). Every encrypted line after step 3 is read with the channel; every plain line after step 4 is refused as bad-frame and ends the connection. The Swift package has the same rule in readGnomonLine(_:phase:channel:). AppEnvelope.parse only parses. Tests: client.test.ts (phase block) and client-phases.test.ts (a relay that writes each plain form after the handshake).'
+      - 'Listeners (round 3): onChange and onEnd return the function that removes the listener. An async listener that rejects is reported to onListenerError the same as a throw, and onListenerError itself is guarded. A show whose signal aborts rejects only its call: the link stays open and the show keeps its slot until Gnomon answers it.'
+      - 'THE SHAPE RULE (round 4, B1): a line from Gnomon has exactly one of result, error and method, and its value is what its kind needs (an object for result and error; a string for method). A JSON null counts as present. The TypeScript reader (envelopeShapeProblem, readGnomonLine) and the Swift reader (AppEnvelope.parse, readGnomonLine) both read vectors/envelope-shapes.json: a change to the rule changes that vector, and both test files must pass. The kernel parser (protocol.ts parseFromGnomon) does not enforce exactly-one; the kit checks the shape before it parses.'
+      - 'Errors carry authenticated (false for a plain error, true for an encrypted one); a plain error''s retryAfterMs is ignored and an authenticated one is capped at a minute. The app keeps its stored id and pin until a new paired arrives; a different pin means a different Gnomon, and the person is told. The pairing limit is 61 minutes (the 60-minute warned window); the sign-in text is 30 s normal, 120 s warned.'
+      - 'Show aborts: an aborted show rejects its call only; a late answer is dropped; if Gnomon never answers, the limit ends the whole connection (timeout); showMs Infinity means the slot is kept for the life of the connection.'
+      - 'The root package.json test:gnomon:ci builds @a-company/gnomon-app first, so the gnomon tests that import its dist (app-daemon-kit.test.ts) never run against a missing or old build. CI runs test:gnomon:ci.'
+      - 'The show bound is the kernel sum, tested by client-ends.test.ts from its constants: 10 s after a launch, 20 s cold (WEB_READY_TIMEOUT_MS), 25 s with the held show, 4 s with a connected page. The default showMs (30 s) is above it. There is no reconnect wait in the kernel any more.'
+      - 'keepSignedIn is shipped and tested: the README runs it (snippet keep-signed-in). Its ladder resets only after a connection stayed up for stableMs.'
+      - 'The README is tested: readme.test.ts compiles every ts snippet in strict mode, runs the pair and sign-in snippets against the replay, and builds the Swift quick start on macOS. Keep the snippets compiling when the API changes.'
+      - 'validateMessage is the strict check for a message an app writes; readIncoming is the tolerant reader for a message Gnomon sends. Do not use the strict one on incoming messages.'
+      - 'gnomon-app-replay prints its pin and app id when it listens, and detects that it is the command through realpath (npm starts the bin link). A fixture''s plain error to hello or step 3 is its first frame only.'
+    checks:
+      - npm run build (in packages/gnomon-app) before the tests: the replay, the packed package and the snippets run from dist/
+      - npm test (in packages/gnomon-app): vitest over test/, the packed package included
+      - npm run test:swift (in packages/gnomon-app, macOS): the Swift channel and the live peer
+      - npm run test:gnomon-app (repo root)
+      - packages/gnomon-app/test/pack.test.ts

@@ -47,8 +47,6 @@ import {
   RESERVED_HELLO_FEATURES,
   ROOM_CAPS,
   ROOM_HEAD_UNNAMED,
-  ROOM_RESERVED_KINDS,
-  ROOM_RESERVED_TOOLS,
   ROOM_ROW_KINDS,
   ROOM_TOOLS,
   ROOM_VIEWS,
@@ -74,6 +72,7 @@ import {
   validatePrefs,
   validateStatusRooms,
 } from '../src/index.js';
+import { APP_RETIRED_KINDS } from './app-link-delta.js';
 import {
   CLIENT_API_ID_8_2_5,
   LINKED_NEW_ANOMALY_REASONS,
@@ -103,9 +102,9 @@ const ok = (kind: string, v: unknown) => expect(validateKindPayload(kind, v)).to
 const bad = (kind: string, v: unknown) => expect(validateKindPayload(kind, v).length).toBeGreaterThan(0);
 
 describe('8.3:linked-sessions: the one contract move', () => {
-  it('pins: clientApiId is sha256:ce3c510f…; kitId and modAbiId did not move; the ids file agrees', () => {
+  it('pins: clientApiId is sha256:56c5620fe2a69a091a71192caa6e4498ce9079878e389f3cca59c075833f6077…; kitId and modAbiId did not move; the ids file agrees', () => {
     expect(RESERVATION_TAGS).toContain('8.3:linked-sessions');
-    expect(CLIENT_API_ID).toBe('sha256:ce3c510fc82db2b28c0af83b722954e1c7fac529bc763be4addf8236a0b36179');
+    expect(CLIENT_API_ID).toBe('sha256:56c5620fe2a69a091a71192caa6e4498ce9079878e389f3cca59c075833f6077');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(MOD_ABI_ID).toBe('sha256:fb9bd26ac5577300dee3d6dc9c3dbe1e5927eca0655e976d7f4f372c273d3f66');
@@ -148,10 +147,11 @@ describe('8.3:linked-sessions: the one contract move', () => {
     }
   });
   it('the delta names exactly what this move added', () => {
-    expect(EVENT_KIND_NAMES.filter((k) => EVENT_KINDS[k]!.reserved === '8.3:linked-sessions').sort()).toEqual([...LINKED_NEW_KINDS].sort());
+    // 8.4:app-link retired the three phase 2 kinds, so the registry no longer holds them (the names list keeps them)
+    expect(EVENT_KIND_NAMES.filter((k) => EVENT_KINDS[k]!.reserved === '8.3:linked-sessions').sort()).toEqual(LINKED_NEW_KINDS.filter((k) => !APP_RETIRED_KINDS.includes(k)).sort());
     expect(LINKED_NEW_ANOMALY_REASONS).toEqual(SESSION_ANOMALY_REASONS.slice(4));
     expect(LINKED_NEW_REFUSAL_REASONS).toEqual([...LEASE_REFUSAL_REASONS]);
-    expect(LINKED_NEW_HELLO_FEATURES).toEqual(RESERVED_HELLO_FEATURES.slice(2));
+    expect(LINKED_NEW_HELLO_FEATURES).toEqual(RESERVED_HELLO_FEATURES.slice(2, 4)); // apps is 8.4:app-link's
     for (const f of LINKED_NEW_STATUS_FIELDS) expect((STATUS_RESERVED_FIELDS as Record<string, { reserved: string }>)[f]!.reserved).toBe('8.3:linked-sessions');
   });
   it('an 8.2.5 client has none of it, and nothing older moved', () => {
@@ -415,17 +415,17 @@ describe('8.3:linked-sessions: #repo-room rows', () => {
     expect(GIT_VERB_REASONS).toContain('leased');
     expect(RESERVED_HELLO_FEATURES).toContain('rooms');
   });
-  it('phase 2 names are reserved only: registered kinds with no payload check, tools in no served list', () => {
-    expect([...ROOM_RESERVED_KINDS]).toEqual(['room.post', 'room.read', 'request.room.post']);
-    expect([...ROOM_RESERVED_TOOLS]).toEqual(['gnomon_room_post', 'gnomon_room_read']);
-    for (const k of ROOM_RESERVED_KINDS) {
-      expect(EVENT_KINDS[k]).toMatchObject({ owner: 'kernel', reserved: '8.3:linked-sessions' });
+  it('8.4:app-link retired the phase 2 names: no kind, no payload check, no tool, no reserved list', () => {
+    // section 1.5 of the design: room.post, room.read, request.room.post, gnomon_room_post, gnomon_room_read
+    expect([...APP_RETIRED_KINDS]).toEqual(['room.post', 'room.read', 'request.room.post']);
+    for (const k of APP_RETIRED_KINDS) {
+      expect(EVENT_KIND_NAMES).not.toContain(k);
+      expect(EVENT_KINDS[k]).toBeUndefined();
       expect(KIND_PAYLOADS[k]).toBeUndefined();
-      expect(validateKindPayload(k, {})).toEqual([`${k}: no closed payload check`]);
+      expect(validateKindPayload(k, {})[0]).toContain('no closed payload check');
     }
     expect([...ROOM_TOOLS]).toEqual(['gnomon_room', 'gnomon_lease', 'gnomon_lease_release', 'gnomon_room_status']);
-    for (const t of ROOM_RESERVED_TOOLS) expect(ROOM_TOOLS as readonly string[]).not.toContain(t);
-    expect(CLIENT_API_DESCRIPTOR.rooms.reserved).toEqual({ kinds: [...ROOM_RESERVED_KINDS], tools: [...ROOM_RESERVED_TOOLS] });
+    expect(CLIENT_API_DESCRIPTOR.rooms).not.toHaveProperty('reserved');
     expect(CLIENT_API_DESCRIPTOR.rooms.tools).toEqual([...ROOM_TOOLS]);
   });
 });

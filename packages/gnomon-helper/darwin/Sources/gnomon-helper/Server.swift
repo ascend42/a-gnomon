@@ -57,6 +57,8 @@ final class Server {
     /// 1.12.0 (G-HLP-05/06): what startup took from fd 3 (WrapperIdentity.swift); dev wrapper only on a dev helper (F9).
     let wrapper: WrapperProbe
     let wrapperAcceptsDev: Bool
+    /// 1.13.0: set only in `app-check` mode (AppIdentity.swift); every other mode answers the app checks `unknown op`.
+    let appCheck: AppCheckSession?
 
     init(custody: Custody = Custody(),
          presence: @escaping (String) throws -> LAContext = evaluatePresence,
@@ -69,7 +71,8 @@ final class Server {
          clock: @escaping () -> Date = Date.init,
          clickFactory: @escaping () throws -> ClickSigner = { try EphemeralSEClickKey() },
          wrapper: WrapperProbe = NoWrapperChannel(),
-         wrapperAcceptsDev: Bool = helperAcceptsDevKernel) {
+         wrapperAcceptsDev: Bool = helperAcceptsDevKernel,
+         appCheck: AppCheckSession? = nil) {
         self.custody = custody
         self.presence = presence
         self.signer = signer
@@ -84,10 +87,14 @@ final class Server {
         self.clickFactory = clickFactory
         self.wrapper = wrapper
         self.wrapperAcceptsDev = wrapperAcceptsDev
+        self.appCheck = appCheck
     }
 
     func handle(_ req: Json) throws -> Json {
         let op = try str(req, "op")
+        // H1 (Aegis): the app-check child answers its two checks and nothing else, before any other op runs. No sign, no
+        // decision, no arm, no key, no read: none of them starts or is reached from this process.
+        if appCheck != nil, op != "app.check.a", op != "app.check.b" { throw bad("app-check answers only app.check.a and app.check.b") }
         switch op {
         case "info":
             let held = custody.sync { (custody.unlocks.count, custody.arms.count) }
@@ -199,7 +206,7 @@ final class Server {
             _ = try connId(req) // validated (the kernel's connection, informational)
             let batch = try decisionBatch(req)
             // Aegis S1 L2: the cards that change what the helper itself holds come only from the verified kernel
-            if ["presence.mode", "kernel-custody", "log.quarantine"].contains(batch.cardKind) { _ = try caller.require() }
+            if ["presence.mode", "kernel-custody", "log.quarantine", "app-pair"].contains(batch.cardKind) { _ = try caller.require() }
             if batch.cardKind == "kernel-custody" {
                 // 1.11.0: the migration card registers THIS helper's kernel-cert key, never another
                 guard batch.rows[1]["certKey"] as? String == (try issuer.key.publicKey()).base64EncodedString() else {
@@ -383,6 +390,17 @@ final class Server {
             let who = try caller.require()
             return ["identity": wrapperIdentityReply(wrapper.facts(kernelPid: who.pid), acceptDev: wrapperAcceptsDev)]
 
+        case "app.check.a", "app.check.b":
+            // 1.13.0 (AppIdentity.swift): only in the app-check child. A runs the kernel's full caller gate; B only checks
+            // that the kernel is still the one A checked (H5, KernelWitness, inside AppCheckSession.answer)
+            guard let session = appCheck else { throw bad("unknown op") }
+            if op == "app.check.a" {
+                // the verified kernel's pid and pidversion, as the caller gate returned them, are what A checked
+                let who = try caller.require()
+                return try session.answer(op, checkedKernel: KernelWitness(parent: getppid(), pid: who.pid, pidVersion: who.pidVersion))
+            }
+            return try session.answer(op)
+
         case "anchor.read":
             _ = try caller.require()
             return try anchor.read(req)
@@ -468,6 +486,7 @@ final class Server {
                     output.emit(answer(line))
                 }
                 if onlyOne { return 0 }
+                if appCheck?.finished == true { return 0 } // 1.13.0: app-check exits after check B, answered
             }
             if buf.count > Bounds.maxLineBytes {
                 buf.removeAll(keepingCapacity: false)

@@ -155,6 +155,18 @@ In the pinned zone a card like this may use more height, and its body scrolls in
 
 On Run with network, the kernel's lines about files nobody has reviewed stand directly under the title, in ink and weight only, and never scroll, so nothing long can push them down. "Found" and "could not check" look the same, because both mean you should look before you allow. The body starts with the command. A long folder and long names go in fences at its end, and the cue under it says so while they are out of view. A card that doesn't pass the page's check says that in the same place, and shows everything the kernel wrote. The entry is `net_run_marks`, also proposed.
 
+## Connected apps, and a window an app opened (proposed, session 2026-12-25-gnomon-connected-apps)
+
+Built and reviewed; the founder may overrule any part. The entries are `app-pair-card`, `graduated-edge`, `app-row`, `sent-list`, `setting-group`, `section-notice`, `held-window`, `held-strip` and `held-key` in `design-system.yaml`.
+
+A person connects an app once, compares six digits, and then forgets it. The code is the only text outside the four sizes, because it is read across two windows. It stands on the board rail's graduations laid flat, and the same edge shows the time left while waiting. Not now comes first and neither key is filled, so nothing on the card pushes toward yes.
+
+After that, an app is a ruled row and never a card. What it sees is drawn as the list it gets: ink is what the app receives, grey is only for you, and a screen reader hears "not sent" before it. Settings that rarely change fold into one line that reads their values. When something in the section may be wrong, one amber line leads it. It is said once, and if you must confirm it, a quiet key ends it.
+
+A window an app opened can be read at once but not used by accident. The first press only wakes it, and presses count after a short wait. One strip above the composer says what to do and which app opened the window. It never changes size, and it never leaves in the middle of a press. While the window is held, every key that would refuse a press has the ordinary disabled look, so no key looks ready before it is. Open in Gnomon always works.
+
+An app can't take a window away from someone using it. Pressing, typing, scrolling or arriving by Open in Gnomon all count as using it, and so does an unsent draft. The app is told the window is in use, and nothing on screen changes.
+
 ## What's next
 
 The `migration:` list in `design-system.yaml` (now including the pending batches settings-form, folder-field and key-height) is the work that brings the shipped UI onto this system, batched by zone and component (notices and toasts, chips and small keys, the card voice tag, status colour, field edges, type, spacing, radius, copy). Each batch goes through the UI review on its own. Offer slips and the one-offer-per-reply rule stay open until session `2026-10-20-gnomon-mod-invitations` closes.

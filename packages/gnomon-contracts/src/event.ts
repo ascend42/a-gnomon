@@ -20,6 +20,7 @@ import { CLICK_ARMED_VIAS, CLICK_REVOKE_CAUSES, PRESENCE_MODE_CAUSES, PRESENCE_M
 import { isClaudeModel } from './claude-model.js';
 import { GIT_COMMIT_PATTERN, isModId } from './mod-id.js';
 import { ROOM_KIND_PAYLOADS, ROOM_KIND_PAYLOAD_OPTIONAL, checkRoomKindPayload } from './room.js';
+import { APP_KIND_PAYLOADS, APP_KIND_PAYLOAD_OPTIONAL, checkAppKindPayload } from './app.js';
 // prefs.ts imports isInstallPath from this file: only its function declaration is used here, and only when called
 import { checkConfigPrefsPayload } from './prefs.js';
 import { OFFER_DECISIONS, OFFER_MOD_PATTERN, OFFER_SUPPRESS_REASONS, OFFER_SUPPRESS_UNNAMED, OFFER_PHASES, OFFER_QUESTION_MAX, OFFER_TOKEN_PATTERN, OFFER_TOOL_PATTERN, OFFER_LIMITS, contextInProblems, isOfferQuestion, isOfferTitle } from './offer.js';
@@ -43,7 +44,7 @@ export const SESSION_TAINTS = ['none', 'peer', 'peer-teammate'] as const;
  * Why the kernel marked a session tainted (session-long, no clear in 8.2.4, F7); one row per cause per session.
  *   web-fetch          a WebFetch tool_result reached the session (subagents' included; an error body counts)
  *   web-search         a WebSearch tool_result reached the session
- *   peer-handoff       a peer principal (or origin peer) sent into the session
+ *   peer-handoff       reserved for text from a peer (session.send from a peer is refused, T-2026-12-23-022)
  *   loop-origin        the session was spawned by a loop
  *   inherited          a resume or fork of a conversation uuid that already had a session.tainted row
  *   local-tool-result  a local-lane brokered tool result carrying outside content
@@ -74,7 +75,7 @@ export const APPROVAL_SUSPECT_REASONS = [
 ] as const;
 
 /** Release tags for values reserved one release ahead (§4.9, A26-11). */
-export const RESERVATION_TAGS = ['M1.1:P8-D58', 'M1.1:P8-R9', 'M1.1:P8-D86-D88', 'M1.4:P8-D89', '8.0:P8-D98', '8.0:TD-2026-10-20-294', '8.0:TD-2026-10-20-086', '8.0:model-switch', '8.0:TD-2026-10-20-812', '8.0:T-2026-10-21-006', '8.0:T-2026-10-21-008', '8.0:session-rename', '8.0:loops', '8.0:TD-2026-10-23-939', '8.0:rules-view', '8.0:git-verbs', '8.0:local-lane', '8.2:session-hide', '8.2:click', '8.2:session-panel', '8.2:rule-rekey', '8.2.4:approvals', '8.2.5:auto-work', '8.3:linked-sessions'] as const;
+export const RESERVATION_TAGS = ['M1.1:P8-D58', 'M1.1:P8-R9', 'M1.1:P8-D86-D88', 'M1.4:P8-D89', '8.0:P8-D98', '8.0:TD-2026-10-20-294', '8.0:TD-2026-10-20-086', '8.0:model-switch', '8.0:TD-2026-10-20-812', '8.0:T-2026-10-21-006', '8.0:T-2026-10-21-008', '8.0:session-rename', '8.0:loops', '8.0:TD-2026-10-23-939', '8.0:rules-view', '8.0:git-verbs', '8.0:local-lane', '8.2:session-hide', '8.2:click', '8.2:session-panel', '8.2:rule-rekey', '8.2.4:approvals', '8.2.5:auto-work', '8.3:linked-sessions', '8.4:app-link'] as const;
 export type ReservationTag = (typeof RESERVATION_TAGS)[number];
 
 export type KindOwner = 'kernel' | 'userland';
@@ -155,9 +156,16 @@ const LOCAL_LANE = '8.0:local-lane' as const;
  * messaging closed (session.anomaly{why: messaging-open | messaging-refused | init-tool-unknown}), #repo-room (the
  * room.* and lease.* rows, request.lease.release / request.lease.enforce, status.rooms), #config-prefs (config.prefs's
  * closed payload) and the voice liability acknowledgement (voice.liability.ack, request.voice.liability.ack).
- * Names only, unserved: room.post, room.read, request.room.post.
+ * (8.4:app-link retired the names room.post, room.read and request.room.post, which were unserved.)
  */
 const LINKED = '8.3:linked-sessions' as const;
+/**
+ * #app-link (spec §3.11, TD-2026-12-25-833; the arc's ONE clientApiId move, contracts first): the paired-app rows
+ * (grant.app, app.revoked, app.connected, app.refused, app.shown, app.settings) and the human's five asks
+ * (request.app.pair, request.app.revoke, request.app.settings, request.app.window) and the damaged-list acknowledgement (request.app.notice). Closed, in app.ts. The three
+ * phase 2 names room.post, room.read and request.room.post are retired by this move (section 1.5 of the design).
+ */
+const APP_LINK = '8.4:app-link' as const;
 
 type Row = [ns: string, owner: KindOwner, kinds: string, reserved?: ReservationTag];
 
@@ -467,9 +475,13 @@ const TABLE: Row[] = [
   // voice.liability.ack{principal, textHash, at} — a CONSENT RECORD, kernel-signed: the `voice` namespace is userland,
   // this one kind is kernel-owned (the voice principal's own append list does not name it, and no principal appends it).
   ['voice', 'kernel', 'liability.ack', LINKED],
-  // Phase 2 names, RESERVED ONLY: no payload check exists, so the kernel cannot append one, and nothing serves them.
-  ['room', 'kernel', 'post read', LINKED],
-  ['request', 'kernel', 'room.post', LINKED],
+  // #app-link (8.4): the paired app's rows, kernel-owned and closed in app.ts. grant.app is the root-signed pairing row;
+  // app.revoked, app.connected, app.refused and app.shown are the kernel's; app.settings is the whole settings object of a scope.
+  ['grant', 'kernel', 'app', APP_LINK],
+  ['app', 'kernel', 'revoked connected refused shown settings', APP_LINK],
+  // request.app.pair / .revoke / .settings / .window / .notice: the human's asks (a gui or device credential; no presence);
+  // .notice writes no row (the kernel answers {} and clears the damaged-list notice)
+  ['request', 'kernel', 'app.pair app.revoke app.settings app.window app.notice', APP_LINK],
 ];
 
 /** Per-kind sensitivity overrides from §9.1's last column. */
@@ -502,6 +514,11 @@ const SENSITIVE_KINDS: Record<string, Sensitivity> = {
   'net.run': 'sensitive',
   // 8.3:linked-sessions: a status line is agent-written text (the row carries its digest and byte count; the body is a blob)
   'room.status': 'sensitive',
+  // 8.4:app-link: a grant names the app's team and identifier; app.settings and app.refused carry the person's choices and
+  // another program's attempt
+  'grant.app': 'sensitive',
+  'app.settings': 'sensitive',
+  'app.refused': 'sensitive',
 };
 
 /** Field-level labels stricter than the event's (§9.1 / §9.3 redaction matrix). */
@@ -854,6 +871,7 @@ export const KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object
   'request.mcp.outside': Object.freeze(['id', 'op']),
   // 8.3:linked-sessions (#repo-room, room.ts): the ten room rows and the human's two lease asks
   ...ROOM_KIND_PAYLOADS,
+  ...APP_KIND_PAYLOADS,
   // 8.3:linked-sessions (#config-prefs, prefs.ts): the whole per-device object, stamped with who and where
   // (the same list as prefs.ts CONFIG_PREFS_KEYS; written out so neither file needs the other to load first)
   'config.prefs': Object.freeze(['principal', 'deviceId', 'connId', 'rev', 'prefs']),
@@ -902,6 +920,7 @@ export const KIND_PAYLOAD_OPTIONAL: Readonly<Record<string, readonly string[]>> 
   'session.anomaly': Object.freeze(['pid', 'startUs', 'killKind', 'removed', 'multiLinked', 'toHash', 'recipientKind', 'tool']),
   // 8.3:linked-sessions (#repo-room)
   ...ROOM_KIND_PAYLOAD_OPTIONAL,
+  ...APP_KIND_PAYLOAD_OPTIONAL,
 });
 
 /** auto-work.suspended{why} (CLOSED, 8.2.4:approvals): a gate-class file in the closure changed, or a card for an edit or command on a gate-class path was raised. */
@@ -1005,7 +1024,7 @@ export type NetClass = (typeof NET_CLASSES)[number];
  *   mcp     {kind, server, tool}           the session's MCP server name and the tool
  *   bash    {kind, class, host?}           a NET_CLASSES value and, when the classifier found one, the host
  *   skill   {kind, plugin, skill}          a third-party plugin's skill
- *   peer    {kind, from}                   the peer principal that sent into the session
+ *   peer    {kind, from}                   the peer principal the text came from (reserved with peer-handoff)
  *   file    {kind, repo, path, markHash, via, fromHsid?}  (8.2.4 D4) a read of a live mark: the repo key, the
  *           repo-relative path (never content), the mark's postHash, how it was read (FILE_INTAKE_VIAS), and the writer
  *           {kind, repo, op, id, via:'paradigm', fromHsid?}  (8.2.4 gaps) a read that named a live tainted Paradigm
@@ -1853,6 +1872,8 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
   const v = value as Record<string, unknown>;
   // 8.3:linked-sessions (#repo-room): the room rows and the two lease asks are checked in room.ts
   if (checkRoomKindPayload(c, kind, v)) return c.errors;
+  // 8.4:app-link (#app-link): the paired-app rows and asks are checked in app.ts
+  if (checkAppKindPayload(c, kind, v)) return c.errors;
   switch (kind) {
     case 'session.drained':
       if ('uuid' in v) c.str('uuid', v.uuid, UUID_PATTERN, 'a lowercase uuid');

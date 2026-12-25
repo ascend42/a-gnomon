@@ -15,6 +15,7 @@
  * kernel's. Sample text follows the approved comp
  * (.atelier/sessions/2026-10-15-gnomon-aesthetic/refs/direction.html).
  */
+import { APPS_SCENARIOS, EXAMPLE_REPOS, type AppsScenario } from './apps-kernel.js';
 import { crockford, defaultLabelsFor, projectHue, sha256, sha256Tagged, type LogRow } from '@a-company/gnomon-contracts';
 import { cardContentHash, toolInputHash } from '../core/render.js';
 import { folderLocationHash } from '../core/room.js';
@@ -45,7 +46,9 @@ export interface Fixture {
   /** #gui-settings: the theme CHOICE stored before load (absent: none stored, so auto follows ?theme=) */
   choice?: 'day' | 'night' | 'auto';
   /** #gui-settings: open the Settings sheet once painted; #gui-model-picker: open the model-switch confirm sheet */
-  open?: 'mods' | 'settings' | 'app-menu' | 'model-switch' | 'offer-armed' | 'voice-ladder' | 'voice-settings' | 'loops-waiting' | 'loops-trust' | 'steps' | 'rules' | 'mcp' | 'board';
+  open?: 'mods' | 'settings' | 'app-menu' | 'model-switch' | 'offer-armed' | 'voice-ladder' | 'voice-settings' | 'loops-waiting' | 'loops-trust' | 'steps' | 'rules' | 'mcp' | 'board' | 'apps';
+  /** #gui-connected-apps: the scenario its stand-in kernel starts with (preview/apps-kernel.ts) */
+  apps?: AppsScenario;
   /** #gui-rules-view: the Rules block's staged state for the shot (none, off-open, staged, tighten, close, refused, waiting) */
   rulesState?: string;
   /** #gui-prefs: the auth result's `prefs{rev, values}` (this device's kernel-held preferences); absent: an older kernel */
@@ -500,7 +503,14 @@ const RELAY_CARD = cardOf({ name: 'mod setup relay', kind: 'grant', hsid: null, 
   "Allow takes the root key and your presence (Touch ID or your Mac password) · never standing, never by voice; a server that changes before you allow is skipped and named; deny changes nothing"
 ], extra: [{ type: 'root-rows', rootDecisions: ['allow'], detail: RELAY_DETAIL }], detail: RELAY_DETAIL, decisions: ['allow', 'deny'] }) as Record<string, unknown> & { cardId: string };
 
-function deskChain(o: { modFail?: boolean; ask?: boolean; always?: boolean; paths?: boolean; names?: boolean; marks?: boolean; extraCards?: boolean; mcpCard?: boolean; mcpBatch?: boolean; relayCard?: boolean; voice?: 'armed' | 'crashed' | 'talk'; talk?: 'spoken' | 'choices' | 'multi'; model?: 'switched' | 'unconfirmed'; offer?: 'slip' | 'muted'; host?: 'slips' | 'long'; removed?: boolean } = {}): Chain {
+/** #session-window (M6): the three special cards an app-opened window draws with its words (the main window's renderers). */
+const SPECIAL_CARDS: Record<'outside' | 'restart' | 'reset', Record<string, unknown>> = {
+  outside: cardOf({ name: 'special outside text', kind: 'outside-text', hsid: BILLING, lines: ['docs.example.com came in at 14:02, from outside this session.', 'Continue keeps the session as it is; Rewind takes it back to before the text.'], decisions: ['continue', 'rewind', 'checkpoint'], detail: { at: '2026-12-25T14:02:00.000Z', by: 'docs.example.com' } } as never),
+  restart: cardOf({ name: 'special restart', kind: 'netguard-resume', hsid: BILLING, lines: ["Totals couldn't restart without network."], decisions: ['allow', 'deny'], detail: { at: '2026-12-25T14:03:00.000Z', why: 'no network' } } as never),
+  reset: cardOf({ name: 'special reset', kind: 'session-reset', hsid: BILLING, lines: ['Restart from a checkpoint: ready to review.'], decisions: ['deny'], detail: {} } as never),
+};
+
+function deskChain(o: { owned?: boolean; special?: 'outside' | 'restart' | 'reset'; modFail?: boolean; ask?: boolean; always?: boolean; paths?: boolean; names?: boolean; marks?: boolean; extraCards?: boolean; mcpCard?: boolean; mcpBatch?: boolean; relayCard?: boolean; voice?: 'armed' | 'crashed' | 'talk'; talk?: 'spoken' | 'choices' | 'multi'; model?: 'switched' | 'unconfirmed'; offer?: 'slip' | 'muted'; host?: 'slips' | 'long'; removed?: boolean } = {}): Chain {
   const c = new Chain();
   // the previous boot: twelve past sessions
   c.add(T('08:00', '2026-10-06'), 'daemon.start', { version: '8.0.0', pid: 3110 });
@@ -514,7 +524,7 @@ function deskChain(o: { modFail?: boolean; ask?: boolean; always?: boolean; path
   // today's boot
   c.add(T('13:00'), 'daemon.start', { version: '8.0.0', pid: 4242 });
   c.add(T('13:00:01'), 'socket.web.listen', { port: 7311 });
-  for (const a of ACTIVE) c.add(a.key === 'atelier' ? T('13:30') : a.key === 'warpline' ? T('13:40') : a.key === 'billing' ? T('13:58') : a.key === 'ledgerette' ? T('14:02') : T('14:03'), 'session.open', { hsid: a.hsid, backend: 'claude', model: o.model && a.key === 'billing' ? 'haiku' : 'claude', cwd: a.cwd, ...(a.key === 'atelier' ? { branch: 'fix/gnomon-session-panel' } : {}) }, { session: a.hsid, repo: a.repo });
+  for (const a of ACTIVE) c.add(a.key === 'atelier' ? T('13:30') : a.key === 'warpline' ? T('13:40') : a.key === 'billing' ? T('13:58') : a.key === 'ledgerette' ? T('14:02') : T('14:03'), 'session.open', { hsid: a.hsid, backend: 'claude', model: o.model && a.key === 'billing' ? 'haiku' : 'claude', cwd: a.cwd, ...(a.key === 'atelier' ? { branch: 'fix/gnomon-session-panel' } : {}), ...(o.owned && a.key === 'billing' ? { by: HUMAN_PRINCIPAL } : {}) }, { session: a.hsid, repo: a.repo });
   const on = (key: string, at: string, kind: string, payload: Record<string, unknown>, principal?: string): void => {
     const a = A(key);
     c.add(at, kind, { hsid: a.hsid, ...payload }, { session: a.hsid, repo: a.repo, ...(principal ? { principal } : {}) });
@@ -603,6 +613,8 @@ function deskChain(o: { modFail?: boolean; ask?: boolean; always?: boolean; path
       const a = hsid ? ACTIVE.find((x) => x.hsid === hsid)! : null;
       c.add(T(`14:1${i}`), 'approval.request', { card, flags: [] }, a ? { session: a.hsid, repo: a.repo } : {});
     });
+
+  if (o.special) c.add(T('14:12:00'), 'approval.request', { card: SPECIAL_CARDS[o.special], flags: [] }, { session: BILLING, repo: 'billing' });
 
   if (o.voice) {
     const voiceSessionId = `vs:${ulid('voice session')}`;
@@ -888,6 +900,14 @@ function rulesOf(n: number, offEvery = 0): Record<string, unknown> {
   return { rules: { built: true, now: new Date(2026, 9, 20, 14, 7).toISOString(), presets: { hour: new Date(2026, 9, 20, 15, 7).toISOString(), tomorrow: new Date(2026, 9, 21, 6, 0).toISOString(), manual: 'manual' }, rules } };
 }
 const rulesFx = (name: string, title: string, n: number, offEvery: number, rulesState = 'none'): Fixture => fixture(name, title, deskChain(), { ...statusOf(VOICE_RUNNING), ...SETTINGS_STATUS, ...rulesOf(n, offEvery) }, BILLING, false, { open: 'rules', rulesState });
+
+/** #gui-connected-apps: a desk whose kernel serves connected apps; the focused folder is named by its repo key. */
+function appsFx(name: string, title: string, s: AppsScenario, open: boolean): Fixture {
+  const st = statusOf(VOICE_RUNNING);
+  for (const x of (st.runModes as { sessions: Array<{ hsid: string; repo: string; cwd?: string }> }).sessions) if (x.hsid === BILLING) Object.assign(x, { repo: EXAMPLE_REPOS[0]!.repoKey, cwd: `/Users/example/code/${EXAMPLE_REPOS[0]!.label}` });
+  const status = { ...st, ...SETTINGS_STATUS, clickApprovals: { on: true, appBound: s.appBound !== false } };
+  return { ...fixture(name, title, deskChain(), status, BILLING, false, open ? { open: 'apps' } : {}), apps: s };
+}
 
 /** The talk fixtures: the kernel's speakable row cites its reply's seq (known once the chain is ordered). */
 function talkFixture(name: string, title: string, talk: 'spoken' | 'choices' | 'multi', replyMode?: 'show', open?: Fixture['open']): Fixture {
@@ -1241,6 +1261,8 @@ export const FIXTURES: Readonly<Record<string, Fixture>> = Object.freeze({
   'card-marks': fixture('card-marks', 'Billing: Run with network over files nobody has reviewed (named, not checked, both, many, long, unclean, tainted, a refused host, the kernel’s sentence said by others, a lost mark)', deskChain({ marks: true }), statusOf(VOICE_RUNNING), BILLING),
   'always-scopes': fixture('always-scopes', 'Billing: an Edit card offering Always for the file or the repo, and a Bash card offering 2- and 3-word prefixes', deskChain({ always: true }), statusOf(VOICE_RUNNING), BILLING),
   'edits-by-rule': fixture('edits-by-rule', 'Billing in ask with an "edits in this repo" rule standing: the run mode chip and its revoke entry', deskChain(), statusOf(VOICE_RUNNING, { editsByRule: 'card:01JPREVIEWEDITSRULE00000001' }), BILLING),
+  // the / menu opens only for a live session this person opened (slashAccessOf): billing is theirs here, and status names them
+  'slash-owned': fixture('slash-owned', 'A live session of the person’s own: the / menu opens in it', deskChain({ owned: true }), { ...statusOf(VOICE_RUNNING), principal: HUMAN_PRINCIPAL }, BILLING),
   'stack-heavy': fixture('stack-heavy', 'Twelve cards waiting', deskChain({ extraCards: true }), statusOf(VOICE_RUNNING), BILLING),
   workshop: fixture('workshop', 'Desk with the Workshop mod strip (needs you / working)', deskChain(), { ...statusOf(VOICE_RUNNING), mods: { views: [WORKSHOP_VIEW], paused: [] } }, BILLING, true),
   'workshop-paused': fixture('workshop-paused', 'Desk with the Workshop paused (one quiet line)', deskChain(), { ...statusOf(VOICE_RUNNING), mods: { views: [], paused: [{ name: 'gnomon.workshop', why: 'user', cardId: null }] } }, BILLING, true),
@@ -1258,6 +1280,7 @@ export const FIXTURES: Readonly<Record<string, Fixture>> = Object.freeze({
   'rules-waiting': rulesFx('rules-waiting', 'Settings › Rules: the card turning a rule back on is waiting in the stack', 5, 4, 'waiting'),
   settings: fixture('settings', 'The Settings sheet open (theme auto, today\'s grant on)', deskChain(), { ...statusOf(VOICE_RUNNING), ...SETTINGS_STATUS }, BILLING, false, { open: 'settings' }),
   // #gui-mcp-servers (Mika's review): Settings › MCP servers in every state, at the section (open 'mcp')
+  ...Object.fromEntries(Object.entries(APPS_SCENARIOS).map(([k, x]) => [`apps-${k}`, appsFx(`apps-${k}`, `Settings › Connected apps: ${x.title}`, x.s, x.open !== 'stack')])),
   'mcp-servers': fixture('mcp-servers', 'Settings › MCP servers: nine servers (on everywhere, plugin over https, npx, changed, long name, not on PATH, the Paradigm plugin copy, billing’s own)', deskChain(), { ...statusOf(VOICE_RUNNING), ...SETTINGS_STATUS, ...mcpStatus() }, BILLING, false, { open: 'mcp' }),
   'mcp-waiting': fixture('mcp-waiting', 'Settings › MCP servers: turning pencil on waits on its root card (⊙ gnomon) in the stack', deskChain({ mcpCard: true }), { ...statusOf(VOICE_RUNNING), ...SETTINGS_STATUS, ...mcpStatus({ pending: true }) }, BILLING, false, { open: 'mcp' }),
   // #batch-card: four servers on ONE root card; the card in the stack (its body scrolls) and the section while it waits
@@ -1271,6 +1294,9 @@ export const FIXTURES: Readonly<Record<string, Fixture>> = Object.freeze({
   spoken: talkFixture('spoken', 'Table talk: one reply spoken sentence by sentence, the last cut off (one spoken-aloud marker)', 'spoken'),
   choices: talkFixture('choices', 'Table talk: a reply that ends with lettered options (clickable choices)', 'choices'),
   'choices-multi': talkFixture('choices-multi', 'Table talk: "pick any of these" options as toggles with one Send key (#gui-ask-card)', 'multi'),
+  'sw-outside': fixture('sw-outside', 'Small window: an outside-text card (Continue, Rewind, Checkpoint) in the billing session', deskChain({ special: 'outside' }), statusOf(VOICE_RUNNING), BILLING),
+  'sw-restart': fixture('sw-restart', 'Small window: a restart card (Resume with network, Restart from a checkpoint, Leave it stopped)', deskChain({ special: 'restart' }), statusOf(VOICE_RUNNING), BILLING),
+  'sw-reset': fixture('sw-reset', 'Small window: a session-reset card (Review)', deskChain({ special: 'reset' }), statusOf(VOICE_RUNNING), BILLING),
   'ask-card': fixture('ask-card', 'Billing asks two questions (AskUserQuestion): previews on the first, multi-select on the second; pinned in the chat and in the stack', deskChain({ ask: true }), statusOf(VOICE_RUNNING), BILLING),
   'model-switch': fixture('model-switch', 'Billing switched haiku → sonnet mid-session; the ▾ confirm sheet open (opus)', deskChain({ model: 'switched' }), statusOf(VOICE_RUNNING), BILLING, false, { open: 'model-switch' }),
   'model-unconfirmed': fixture('model-unconfirmed', 'A model switch Claude did not confirm: "model: switching… (unconfirmed)"', deskChain({ model: 'unconfirmed' }), statusOf(VOICE_RUNNING), BILLING),

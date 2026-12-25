@@ -10,6 +10,18 @@ context:
     relative to packages/gnomon, the package root.
 components:
   web-endpoint:
+    launch-mark: >-
+      Step 3, Aegis finding 1 (8.4:app-link; test/app-show-launch-mark.test.ts). The launch mark follows the asker class and
+      nothing a caller passes: requestLaunch sets openedByApp only for the show class, and a show is always marked. A show
+      with no mark, or a mark with any other class, is refused web-launch-refused before the cap, so no slot is taken. The
+      show class draws its own share (launch-cap.ts LAUNCH_GRANT_SHOW_SHARE, 2 a minute), and a person's launch goes next
+      when a show's mint is in flight. Only cli/launch-tty.ts asks for the show class.
+    launch-clocks: >-
+      Aegis N3 (8.4:app-link; test/web-clock-back.test.ts). A launch token's age is checked on the monotonic clock (clock.ts
+      monotonicMs) AND on the wall clock, and it is expired when either says its 60 s TTL has passed: a wall step cannot hold
+      or extend it, and a Mac that sleeps (the monotonic clock stops during sleep on macOS) cannot keep it alive across a
+      night. The launch cap and the attempt limit (rules.ts AttemptLimiter) run on the monotonic clock alone and never
+      restamp: the clock cannot step back. The shown expiresAt stays wall time. The endpoint's `mono` option is a test seam.
     launch-look: >-
       The launch look hint (8.3:linked-sessions; spec §11.2 rule 2, G-PRF-05).
       WebEndpointOptions.launchLook(deviceId) is #config-prefs's lookHint,
@@ -156,6 +168,7 @@ components:
       - test/web-sandbox.test.ts
       - test/seams-fence.test.ts
       - test/refusal-reasons.test.ts
+      - test/web-clock-back.test.ts
     oracles: [G-WEB-01, G-WEB-02, G-WEB-03, G-WEB-04, G-WEB-05, G-WEB-06, G-WEB-07, G-WEB-08]
   gui-resume:
     description: >-
@@ -175,6 +188,12 @@ components:
       no longer that principal's human device, or another root ns are
       refused; RESUME_MAX_MISSES wrong tokens burn it. It authenticates a GUI
       connection only — never presence, never a card decision.
+    mark: >-
+      Step 3 (8.4:app-link, Aegis finding 2 and the mark): the record names the page's openedByApp mark, and a record
+      without a boolean mark is not resumable: parseResumeRecord returns null, so the page gets the unknown-token answer
+      (run gnomon to open Gnomon again). ResumeGate.exchange refuses a binding without one as unknown too. A record from an
+      older Gnomon is therefore never resumed; the marked records of this Gnomon resume with their mark (test/app-window-mark.test.ts,
+      test/self-update.test.ts).
     tags: [kernel, web, auth]
 gates:
   web-loopback-origin:

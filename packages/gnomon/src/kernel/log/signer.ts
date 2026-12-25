@@ -47,6 +47,7 @@ import {
   type KeyObject,
 } from 'node:crypto';
 import {
+  APP_DOMAINS,
   AUTH_CLIENT_DOMAIN,
   AUTH_SERVER_DOMAIN,
   AUTH_TOKEN_DOMAIN,
@@ -70,6 +71,8 @@ export const SIGNATURE_DOMAINS = {
   /** Read-token proof of possession (§4.9, P8-D89a): the token's own Ed25519 key only. */
   authToken: AUTH_TOKEN_DOMAIN,
   brief: 'gnomon:brief:v1',
+  /** #app-server-sign (app key design 2.2, step 3): the kernel key signs the app handshake's S. The domain line is the contract's `gnomon:app-server:v1`, so the preimage is exactly S. Kernel key only. */
+  appServer: APP_DOMAINS.server,
   /**
    * #approval-broker (M1.6): the kernel key signs `card.actions[]` and the
    * presence-prompt record (§3.1 kernel key "Signs:"). The spec names no
@@ -108,7 +111,7 @@ export type KeyClass = 'kernel' | 'root' | 'approvals' | 'device' | 'agent' | 'r
 
 /** Which domains each key class may sign (§3.1 "Signs:" per class). */
 export const DOMAINS_BY_KEY_CLASS: Readonly<Record<KeyClass, readonly SignatureDomain[]>> = Object.freeze({
-  kernel: Object.freeze(['event', 'authServer', 'brief', 'cardAction', 'presencePrompt', 'permit', 'logGenesis'] as const),
+  kernel: Object.freeze(['event', 'authServer', 'brief', 'cardAction', 'presencePrompt', 'permit', 'logGenesis', 'appServer'] as const),
   root: Object.freeze(['row', 'event'] as const), // round 2 M1: the root never attests presence
   approvals: Object.freeze(['approve', 'approveVoice', 'event', 'presence'] as const),
   device: Object.freeze(['auth', 'event'] as const),

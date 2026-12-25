@@ -43,6 +43,8 @@ export const KIND_DECISIONS: Readonly<Record<CardKind, Readonly<Partial<Record<C
   handoff: { accept: 'fresh', reject: 'cached' },
   declassify: { accept: 'fresh', reject: 'fresh' },
   'peer-pair': { accept: 'root', reject: 'fresh' },
+  // #app-link (8.4): accepting a pairing writes the root-signed grant (one password); reject is cached presence (§1.1)
+  'app-pair': { accept: 'root', reject: 'cached' },
   reconsider: { extend: 'fresh', restart: 'fresh', reject: 'cached' },
   // TD-2026-10-19-298 (Aegis V2a L2): a `strictness` card is raised for detail.op 'mode.loosen' (run-mode.ts) AND
   // 'voice.widen' (#gnomon-voice); a consumer that reads strictness cards must branch on detail.op — voice.widen is
@@ -124,6 +126,15 @@ export const MAC_CLICK_DECISIONS: Readonly<Record<string, readonly string[]>> = 
 });
 /** The deny-direction decisions: a click even on a card flagged irreversible or peer (Aegis §1). */
 export const CLICK_DENY_DECISIONS: readonly string[] = Object.freeze(['deny', 'reject', 'stop']);
+/**
+ * #app-window (design 2.8): a decision that does NOT approve a card: a deny-direction decision (CLICK_DENY_DECISIONS) or
+ * a decision the table classes as `none` (withdraw, no presence). Everything else approves, and so does every unknown
+ * (kind, decision) pair: a page an app opened may only make a decision this returns true for.
+ */
+export function isNonApprovingDecision(kind: string, decision: string): boolean {
+  if (CLICK_DENY_DECISIONS.includes(decision)) return true;
+  return baseClass(kind, decision) === 'none';
+}
 /** TD-2026-11-29-496 (2): the peer shares the founder kept as clicks, the only non-deny clicks on a peer-flagged card. */
 const PEER_SHARE_CLICKS: Readonly<Record<string, string>> = Object.freeze({ handoff: 'accept', 'voice-share': 'allow', declassify: 'accept' });
 /** The one strictness op whose allow is a click (run-mode loosening); voice.widen and voice.enrol keep presence. */

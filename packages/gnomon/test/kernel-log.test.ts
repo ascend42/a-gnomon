@@ -809,6 +809,27 @@ describe('G-LOG-10: critical kinds are anchored before append resolves (S33-06)'
     expect(log.report.boot).toBe('C0FFEE00-0000-4000-8000-000000000001');
   });
 
+  it('S34-02 (app-link proof): a critical append that rejects ENGINE{anchor-failed} is marked, and log.read never returns its row (the marker is the only record)', async () => {
+    let down = false;
+    const ks = memKeystore(() => {
+      if (down) throw new Error('helper gone');
+    });
+    const log = openLog(tmpHome(), { keystoreAnchor: ks });
+    await fill(log, 2);
+    down = true;
+    const r = await rejection(log.append({ kind: 'key.rotate', principal: KERNEL, payload: {} }));
+    expect([r.refusal.code, r.reason]).toEqual(['ENGINE', 'anchor-failed']);
+    expect(log.head().seq).toBe(4); // the refused row (3) is in the chain, with its committed daemon.anchor.failed marker (4)
+    expect(log.verify().ok).toBe(true); // the chain holds the row: nothing was rolled back
+    // the marker that names the refused row is committed in the chain, and it points at seq 3 (the row that did land)
+    const markers = [...log.read({ reader: { class: 'human' }, kinds: ['daemon.anchor.failed'] })].map((x) => (x.view === 'full' ? x.event.payload : null));
+    expect(markers).toEqual([{ seq: 3, kind: 'key.rotate' }]);
+    // the property the app link relies on: the refused row is never effective, so log.read does not return row 3
+    const effective = [...log.read({ reader: { class: 'human' }, kinds: ['key.rotate'] })].map((x) => (x.view === 'full' ? x.event.seq : null));
+    expect(effective).not.toContain(3);
+    down = false;
+  });
+
   it('S34-02: a failed keystore write rejects ENGINE{anchor-failed} and faults the log — bulk continues, critical refused until re-anchored, then ONE signed daemon.anchor.failed', async () => {
     const diags: string[] = [];
     let down = false;

@@ -1,0 +1,15 @@
+id: L-2026-12-25-ascend-083203-879
+type: insight
+timestamp: '2026-12-25T08:32:03.723Z'
+author: ascend
+title: Decision TD-2026-12-25-833 recorded
+summary: Companion lore entry for decision record TD-2026-12-25-833. See .paradigm/decisions/TD-2026-12-25-833.yaml.
+symbols_touched:
+  - '#gnomon-contracts'
+  - '#identity'
+  - '#socket'
+references:
+  decision_id: TD-2026-12-25-833
+tags:
+  - companion-lore
+  - decision-reference

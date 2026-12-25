@@ -11,6 +11,8 @@
 import { createHash, generateKeyPairSync, sign as cryptoSign, verify as cryptoVerify, type KeyObject } from 'node:crypto';
 import { HelperRefusal, HelperUnavailableError, versionAtLeast, type HelperPush, type HelperReply, type HelperSessionCause, type HelperTransport } from '../src/kernel/identity/helper.js';
 import { BatchRefusal, checkDecisionBatch, clickDecisionRefusal } from '../src/kernel/identity/decision-batch.js';
+import { canonicalJson } from '@a-company/gnomon-contracts';
+import { readBootSession } from '../src/kernel/log/boot.js';
 
 const DOMAINS: Record<string, string[]> = { root: ['gnomon:row-sig:v1\n'], approvals: ['gnomon:approve:v1\n', 'gnomon:presence:v1\n'] };
 const CACHED_DOMAINS = ['gnomon:approve:v1\n'];
@@ -126,6 +128,16 @@ export class FakeHelper implements HelperTransport {
     }
   }
 
+  #certKeyPair: { priv: KeyObject; x963: Buffer } | null = null;
+  /** The kernel-cert key: a P-256 key whose uncompressed point is the certKey (kernel-custody's shape). */
+  #certKey(): { priv: KeyObject; x963: Buffer } {
+    if (this.#certKeyPair === null) {
+      const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+      this.#certKeyPair = { priv: privateKey, x963: (publicKey.export({ type: 'spki', format: 'der' }) as Buffer).subarray(-65) };
+    }
+    return this.#certKeyPair;
+  }
+
   get alive(): boolean {
     return this.#alive;
   }
@@ -197,6 +209,15 @@ export class FakeHelper implements HelperTransport {
     }
     const k = this.keys.get(`${String(req.gen)}.${String(req.key)}`);
     switch (req.op) {
+      case 'kernel.cert': {
+        // the kernel certificate as KernelCert.swift issues it: the kernel key's PEM as `pub`, signed by a P-256 cert key
+        // (the real boot session of this Mac, so requestKernelCert's boot check passes); the helper's own clock
+        const ck = this.#certKey();
+        const now = Date.now();
+        const row = { schemaVersion: 'gnomon-kernel-cert:v1', kernelKeyId: req.kernelKeyId, pub: req.pub, logId: req.logId, boot: readBootSession(), pid: 1, pidVersion: 1, callerCdhash: 'ab'.repeat(20), startedAt: new Date(now - 1000).toISOString(), issuedAt: new Date(now).toISOString(), expiresAt: new Date(now + 24 * 3600_000).toISOString() };
+        const msg = Buffer.from(`gnomon:kernel-cert:v1\n${canonicalJson(row)}`, 'utf8');
+        return { cert: msg.toString('base64'), sig: cryptoSign('sha256', msg, { key: ck.priv, dsaEncoding: 'der' }).toString('base64'), certKey: ck.x963.toString('base64'), certKeyId: `sha256:${createHash('sha256').update(ck.x963).digest('hex')}`, boot: row.boot };
+      }
       case 'info':
         return { ok: true, version: this.version, protocol: 'gnomon-helper:v2', pid: 1, unlocks: this.unlocks.size, arms: this.arms.size };
       case 'decision.sign': {

@@ -1937,6 +1937,11 @@ components:
       skill.run{ran}). Tests: test/rule-ran-toast.test.ts too.
     tags: [gui, local, tools]
   gui:
+    client-early-notifications: >-
+      core/client.ts (F2): a notification that arrives before any listener is set (the page adds its handler after connect
+      resolves, and the kernel can send gui.show as the page authenticates) is kept, the newest NOTIFY_BUFFER_MAX (64),
+      and given to the first onNotification call. The hello features the page offers include `apps` (F14), so the
+      kernel sends status.apps. Test: test/gui.test.ts (F2, F14).
     loop-cards: >-
       8.0:loops (gnomon-loops.md §3.1, §3.3; build step 2): the generic card
       renderer shows the loop-trust and loop-choice kinds; core/render.ts
@@ -3891,44 +3896,251 @@ components:
       - test/settings.test.ts
       - test/voice-client.test.ts
 
-# S1.4 P4a (an agent's hand on the board): #gui-board and #gui-dim-map gain the engine `line` for a non-human
-# stroke (dim-map DIM_AGENT_STROKE_TYPE, dimIsAgentStroke; normal.ts isBoardType, Aegis question 6), the overlay's
-# ring, too-small, text forms, hoveredMark, selectionLine and the foot's session hint (core/board-overlay.ts), and four
-# counted patches (dash-two-three, frame-edge-dashed, dash-screen-floor, library-components-stubbed). Real-engine
-# proofs: test/board-agent-hand.test.ts. No new symbol ids.
-# Known gap (S1.4 P4a, Mika L3): on a 1x display an agent frame's vertical sides at 25% land on a half pixel (2.14:1
-# day, 2.45:1 night, under 3:1); fix before Windows or 1x support. Noted, no change (L4): between 41% and 49% a lone
-# side dash can stand beside a text's first and last letters. The rough dash now runs on across a polyline's short
-# runs (patches dash-runs-*), and a restored mark is drawn in the non-human of its two hands (dimHandOf).
-# Known gap (S1.4 P4a, Mika L5): an agent stroke's last point can fall in a gap of its dash, so its end is not drawn.
+  # S1.4 P4a (an agent's hand on the board): #gui-board and #gui-dim-map gain the engine `line` for a non-human
+  # stroke (dim-map DIM_AGENT_STROKE_TYPE, dimIsAgentStroke; normal.ts isBoardType, Aegis question 6), the overlay's
+  # ring, too-small, text forms, hoveredMark, selectionLine and the foot's session hint (core/board-overlay.ts), and four
+  # counted patches (dash-two-three, frame-edge-dashed, dash-screen-floor, library-components-stubbed). Real-engine
+  # proofs: test/board-agent-hand.test.ts. No new symbol ids.
+  # Known gap (S1.4 P4a, Mika L3): on a 1x display an agent frame's vertical sides at 25% land on a half pixel (2.14:1
+  # day, 2.45:1 night, under 3:1); fix before Windows or 1x support. Noted, no change (L4): between 41% and 49% a lone
+  # side dash can stand beside a text's first and last letters. The rough dash now runs on across a polyline's short
+  # runs (patches dash-runs-*), and a restored mark is drawn in the non-human of its two hands (dimHandOf).
+  # Known gap (S1.4 P4a, Mika L5): an agent stroke's last point can fall in a gap of its dash, so its end is not drawn.
 
-# S1.4 P4b "GUI live" (no new symbol ids). #gui-dim-store folds grant rows through the shared foldDimGrants (never into
-# the published rows) and counts an agent's tool-surface op rows per turn ref in `causes` (turnMarks). #gui-dim-session:
-# grantKeys() and grant(hsid, cause) (the draw key: an explicit write target from what the board last confirmed,
-# focus {hsid: target}; a press while pending, link-down, held, before the grant map arrived or for a session that is
-# not live is dropped, never queued; the map arrives with the dim.open answer or, for a session resumed after a
-# reconnect, with the backlog read before connect), select(ids, cause) (dim.select: lowest priority, latest wins,
-# dropped while an edit batch waits, own hsid only; the ids already on their way are not sent again, and
-# status().selecting is true while a select waits or flies), touch(cause) (the hash point after an agent turn: dim.check rides
-# on the person's NEXT trusted press, because every GUI mod.command needs a gesture stamp; once per turn; hash and attr
-# recorded, attr only recorded), dim.op ok answers are hash points too (the fold is checked BEFORE the answer's settle
-# emits, and a check that a later row completes emits on its own: a moved check is always an emitted status, so the
-# check line never stays one change behind after the person's own drag; dim.undo's answer the same), turnEnded (one
-# `arrived` notice per agent turn)
-# and gone(id) (the remover from recent foreign deletes). DimSessions.drewFor(hsid) gives #gui-board-turn the tail
-# ' · drew N on the board' from rows of the latest ended turn (drop levels 4 ' on the board' and 5 'stopped: ').
-# #gui-board: onGone, a held mark another hand removed yields no op at the drop. The leaf (#gui-board, ui/board-leaf.ts)
-# draws one hand per attached session with its draw key ('may edit' / 'may not edit', E-design edit_anything) and
-# 4ch count slots, keeping key elements so nothing but a press focuses a key; #gui-board-dock says the lines.
-# Review fixes (Aegis I-1 to I-7, N-1, N-3, N-7 to N-9; Mika F1 to F10): keyed hands are built once and named from
-# the session; they give way (session cut to 5, then name) before a key is clipped; a held Enter presses once; an
-# answer before its own row holds (later grant rows fold over it); an unanswered change leaves the key `unsure` until
-# a row; a flip from another page is spoken; a failed backlog read leaves keys disabled; every delete is recorded
-# with who (agent, self, person, unknown); a refused check stays due; resize/rotate/typing/restyle read 'changing'.
-# Not built (recorded): the '+<k> ▾' hands menu: with two agents at a 1024 window or three at 1440 a key is still
-# clipped (a todo test pins it). Held words of a text whose mark another hand removed are NOT kept (aegis N-4, stated).
-# Round 2 (Mika F1-a, F1-b, F3-a; Aegis F-1, F-2): the not-running note gives way first, then sessions are cut, then
-# the shared name goes on every hand showing a session at once, then sessions from the last hand back; a hand whose
-# words went carries them in title=. The 4ch count slot is only for 'you' and keyed hands. An unsure key is settled
-# only by a grant row for its session later than its send point, or an answer at or after it.
-# Tests: test/dim-grant.test.ts, test/board-grant-key.test.ts.
+  # S1.4 P4b "GUI live" (no new symbol ids). #gui-dim-store folds grant rows through the shared foldDimGrants (never into
+  # the published rows) and counts an agent's tool-surface op rows per turn ref in `causes` (turnMarks). #gui-dim-session:
+  # grantKeys() and grant(hsid, cause) (the draw key: an explicit write target from what the board last confirmed,
+  # focus {hsid: target}; a press while pending, link-down, held, before the grant map arrived or for a session that is
+  # not live is dropped, never queued; the map arrives with the dim.open answer or, for a session resumed after a
+  # reconnect, with the backlog read before connect), select(ids, cause) (dim.select: lowest priority, latest wins,
+  # dropped while an edit batch waits, own hsid only; the ids already on their way are not sent again, and
+  # status().selecting is true while a select waits or flies), touch(cause) (the hash point after an agent turn: dim.check rides
+  # on the person's NEXT trusted press, because every GUI mod.command needs a gesture stamp; once per turn; hash and attr
+  # recorded, attr only recorded), dim.op ok answers are hash points too (the fold is checked BEFORE the answer's settle
+  # emits, and a check that a later row completes emits on its own: a moved check is always an emitted status, so the
+  # check line never stays one change behind after the person's own drag; dim.undo's answer the same), turnEnded (one
+  # `arrived` notice per agent turn)
+  # and gone(id) (the remover from recent foreign deletes). DimSessions.drewFor(hsid) gives #gui-board-turn the tail
+  # ' · drew N on the board' from rows of the latest ended turn (drop levels 4 ' on the board' and 5 'stopped: ').
+  # #gui-board: onGone, a held mark another hand removed yields no op at the drop. The leaf (#gui-board, ui/board-leaf.ts)
+  # draws one hand per attached session with its draw key ('may edit' / 'may not edit', E-design edit_anything) and
+  # 4ch count slots, keeping key elements so nothing but a press focuses a key; #gui-board-dock says the lines.
+  # Review fixes (Aegis I-1 to I-7, N-1, N-3, N-7 to N-9; Mika F1 to F10): keyed hands are built once and named from
+  # the session; they give way (session cut to 5, then name) before a key is clipped; a held Enter presses once; an
+  # answer before its own row holds (later grant rows fold over it); an unanswered change leaves the key `unsure` until
+  # a row; a flip from another page is spoken; a failed backlog read leaves keys disabled; every delete is recorded
+  # with who (agent, self, person, unknown); a refused check stays due; resize/rotate/typing/restyle read 'changing'.
+  # Not built (recorded): the '+<k> ▾' hands menu: with two agents at a 1024 window or three at 1440 a key is still
+  # clipped (a todo test pins it). Held words of a text whose mark another hand removed are NOT kept (aegis N-4, stated).
+  # Round 2 (Mika F1-a, F1-b, F3-a; Aegis F-1, F-2): the not-running note gives way first, then sessions are cut, then
+  # the shared name goes on every hand showing a session at once, then sessions from the last hand back; a hand whose
+  # words went carries them in title=. The 4ch count slot is only for 'you' and keyed hands. An unsure key is settled
+  # only by a grant row for its session later than its send point, or an answer at or after it.
+  # Tests: test/dim-grant.test.ts, test/board-grant-key.test.ts.
+
+  gui-connected-apps:
+    description: >-
+      Settings, Connected apps (screens A, B, C, D, E and G of connected-apps-screens-2026-12-25.md): connect an app, see
+      and change what it gets, limit it, disconnect it. core/apps.ts (PURE) reads status.apps (values from
+      status.apps.settings only, validateAppsSettings), the pairing card and the answer of request.app.view, all by the
+      contract's validators, and holds the words; ranges, defaults and each setting's class come from APP_SETTINGS.
+      ui/apps-panel.ts draws; ui/apps-press.ts (AppsPress) holds the waits, polls, presses, drafts and focus, and sends
+      request.app.pair, .settings, .view and .revoke. The card shows in Settings while the sheet is open and in the
+      stack (ui/app.ts paintStack), whole and never overlapped. Without status.apps the section says to update Gnomon
+      and has no keys. Narrowing a setting for every app also resets the apps and projects that have more: the row says
+      which, before the press, and "leave it as it is" sends keepWider. Screen G is the project's own rows after its working
+      folder. Preview fixtures apps-none, apps-wait, apps-card, apps-card-dev, apps-card-nocode, apps-card-stack,
+      apps-connected, apps-states, apps-limits, apps-apart, apps-unavailable, apps-browser, apps-notice (status.apps.notice
+      revokes-damaged, drawn first in the section) over the stand-in kernel
+      preview/apps-kernel.ts (dev only, never in the bundle).
+    path: src/ui/apps-press.ts
+    type: module
+    tags:
+      - gui
+      - settings
+      - app-link
+    traps:
+      - >-
+        Enter, a held key and a letter never accept a pairing card; Space or a pointer does, and only 500 ms after the
+        card arrives, again after Settings closes over it. The code is never in a title, a toast, a log or a live region.
+      - >-
+        The card lands on top of the stack, so it moves every card under it, and moves them back when it goes. A press
+        under way holds that change (stackDown), and a press that began within CARD_ARM_MS of it counts for no card in
+        the stack, measured from the pointer going down (stackMovedAt, pressBegan in ui/app.ts).
+      - >-
+        A held repaint must always end: only a primary press starts the hold, and pointerup, pointercancel, contextmenu,
+        window blur and closing the sheet lift it. A second button's release can go to a menu and never come back.
+      - >-
+        The countdown writes one text and one length (paintAppClocks); it never repaints the section. Focus, the caret
+        and a half-typed number are carried over every repaint of the sheet.
+      - >-
+        Changes are sent one at a time: leaving a number by pressing another key is two changes, and the second's base
+        is the rev the first left. A change that equals the shared value is sent as null, never as a copy.
+      - >-
+        The kernel's decided row can come before the answer to the accept press: Settings holds its repaint until the
+        answer (AppsPress.holding), or the card is gone before it can be stamped.
+      - >-
+        An entry of status.apps.settings that fails the validator is unknown: no choice is shown as in force, and
+        nothing falls back to a default.
+      - >-
+        A browser tab may narrow but not widen or connect (clickApprovals.appBound): the page says so before the press;
+        the kernel refuses with app-window whatever the page shows.
+      - 'Names, titles and identifiers from an app or a project are text nodes in a .ca-t span (unicode-bidi: isolate), through displayText.'
+      - >-
+        The busy line (status.apps.busy) and the notice (status.apps.notice, validateAppsNotice) are drawn with no live
+        region of their own. AppsPress says each once, through the section's live region, when it first appears; a
+        repaint never says it again. The notice is the first line of the section, with one quiet key, "I checked":
+        log.append request.app.notice {seen: 'revokes-damaged'} (no password). Its line goes when status stops carrying
+        the notice; a refusal keeps the line with the short failure text, says it, and keeps focus on the key; success
+        moves focus to the section heading. The preview
+        stand-in answers it (apps-kernel.ts request.app.notice).
+      - >-
+        The page asks the kernel for the `apps` hello feature (client.ts GUI_FEATURES, F14): without it the kernel sends
+        no status.apps and the section is empty. A status reason the page has no line for falls back to the generic
+        line, so each kernel reason needs its line in APPS_WHY (not-listening: "Gnomon can’t accept app connections right
+        now. It keeps trying."). When Connect is not offered, the app rows and Disconnect stay live.
+      - >-
+        The open row reads again when the link returns: statusChanged calls wake() (F6). A change of "Let it ask" during a
+        wait reopens it with the names the wait was opened with (F8, #waitNames), not all of them.
+      - >-
+        The pairing card is drawn in Settings, where the wait was, as well as in the stack that Settings covers. It is
+        accepted in Settings with the sheet open: three presses, nothing to close. Then the app's row opens by itself.
+      - >-
+        In the real-page tests the raw rig window is a landing page too: close it before the Chrome window launches, or the
+        main-window show goes to the raw one (#mainConn prefers the app-bound landing page). The pairing card's first match
+        in the document is the covered copy in the stack; press the one in Settings (.ca-pair-at).
+    checks:
+      - test/connected-apps.test.ts
+      - test/connected-apps-browser.test.ts (GNOMON_BROWSER_TESTS=1)
+      - ../gnomon/test/app-page-browser.test.ts (GNOMON_BROWSER_TESTS=1; the page in real Chrome over the real daemon)
+      - test/preview.test.ts (the fixtures, and that the stand-in is not in the bundle)
+
+  gui-session-window:
+    description: >-
+      Design 4b, the small session window: the main app in session mode (app-key-design-2026-12-25.md 2.8, 3, 5 row
+      4b; screen F of connected-apps-screens-2026-12-25.md; the R1 and R3 rules of the Aegis re-check; gui.show as
+      validateGuiShow in packages/gnomon-contracts/src/app.ts). A launch with window=session&hsid=<hsid> (core/launch.ts)
+      starts ui/app.ts main() in session mode, and so does a reload that has the session record in sessionStorage. The
+      shell gets .session-mode: the CSS hides the sessions and decisions panes, the workshop, the head's mode, rename,
+      more and outside chips, and the board; focus is locked to the hsid (app.ts focus); the openers do nothing
+      (openPalette, openNewSessionSheet, openModeMenu, openAppMenu, toggleDrawer, run ids session.new, view.kernel-feed,
+      settings.open, stack.scope.toggle). The head keeps the title, the state and Stop (#sw-stop, the session sheet's
+      stopFromSheet). The transcript, this session's pending cards (#pinned), the strip (#sw-strip) and the composer
+      are the main app's own. core/session-window.ts (PURE): showWaitOf; SessionPressGate (held: the first press wakes
+      and is swallowed, presses inside the wait are ignored, keys and buttons go live at the wait's end; armed: a
+      raised window ignores presses for the wait); clickCounts; openMainCounts; sessionShortcutOf (⌘K, ⌘N, ⌘,, ⇧Tab
+      and ⌥B do nothing in session mode); inUse and planShow; epochOfPerf (a performance.now() stamp on the Date.now()
+      clock, for the main window's cards-settling wait); APP_OPENED_CARD_LINE; cardActions and cardNoteShown;
+      askAllowed; the session record (openedByAppOf: a record without the mark counts as opened by an app); RaiseGuard
+      (press: the main window's R3 guard, every pointer press waits for the wait, a second click is refused, the first
+      counted press ends the raise; inert with no raise). core/session-show.ts: parseGuiShow (validateGuiShow plus the
+      field map) and showAnswer. ui/session-window.ts: installPressGate (ONE capture listener on the document for
+      pointerdown, mousedown, mouseup, pointerup, click and keydown; a refused pointer press takes its mouse and click
+      events with it) and mountSessionGate (the strip's text and state, Stop's and the composer's state, the held look
+      through data-sw-live, swapped, raised, setConnected, setEnded, planShow with the window's own in-use facts,
+      answering (a card being answered is in use only while its request is out, F4), the spoken opening line in the polite status region #toast-say). app.ts: enterSessionWindow,
+      paintSessionWindow, onGuiShow (validated, planShow, swap, then the answer shown or in-use with showId and hsid),
+      openMainWindow (request.app.window op open-main with hsid only), windowRaised (the gnomonRaised hook), pressDecision (the session gate in
+      session mode; in the main window the strip's gate until it is passed, then the R3 guard; the first counted click or
+      non-Tab key passes the strip, after the click is delivered), hideMainStrip (the strip's gate released, the marks
+      and the composer back to the page's own), landFocusOf (the card Open in Gnomon landed on keeps the focus through a
+      repaint), paintArmed (the one writer of the main window's approving marks: raise wait, settling cards, and the strip),
+      and the card mark (CardView.appWindow). render.ts: appWindowView narrows an
+      app-opened card to Deny (no allow, always, answer, prefix, edit, git, tool, voice or outside-text key) and
+      openMainKey draws Open in Gnomon. main.ts and the preview entry install window.gnomonRaised = windowRaised (small: the gate's raised(); main: arms
+      mainRaiseGuard). The kernel enforces all of this again; the page only keeps a press from doing what the person
+      did not mean. Not built: a reload signs in through the Reconnect button (no restart token), keeps the mark, and
+      keeps approving off until a show says otherwise; the strip says "An app" until a show names one; the wrapper's
+      raise hook carries no showWait, so the main window's R3 wait is the default 500 ms.
+    path: src/ui/session-window.ts
+    type: module
+    tags:
+      - gui
+      - session-window
+      - design-4b
+    traps:
+      - >-
+        A show never navigates a window that is open: a change of session happens only when planShow says swap (the
+        window is not in use), and shown is answered only after the swap. The wrapper builds the window; the page
+        decides in-use. The main window is in use when the person has used it since its last shown answer (mainUsed: a
+        press or a key, a wheel, or Open in Gnomon), with focus, and with no strip still up. A raise does not reset it
+        and a shown answer clears it, so an idle focused main window is not in use and the strip reaches it. Settings,
+        the title and the menus count, because a press in them counts. The wheel is a capture, passive listener beside
+        installPressGate; a scrollbar drag and a text selection are pointer presses, and keyboard scrolling is a key.
+      - >-
+        Keys and buttons count only after a press and the wait (SessionPressGate.live). A key never wakes a held
+        window, Enter included; Space on the strip wakes it through its click. A pointer click acts only when its
+        pointerdown counted. A second click of the double click that woke the window never acts; a double click on the
+        live window counts on text (F11: refused only inside DOUBLE_CLICK_MS of the waking press; a second click on a decision key is refused, so one answer goes out). Open in Gnomon is the one
+        control live on the first pointer press.
+      - >-
+        ONE press path: installPressGate, one capture listener on the document. No control calls the gate itself. A
+        refused pointer press stops its mousedown, pointer-up and click, and stays refused until its click: a key down,
+        another press or a finger in between does not release it (F3). Only the click that ends it, or a counted mouse
+        press, clears it. Fail closed: a touch that is dragged off keeps its id until the next click.
+      - >-
+        Text the page dispatches into the composer is not typing (F10: input counts only when isTrusted). A reconnect
+        drops the approving mark (F5: the kernel unbound the window): from that reconnect Allow and Always are off until a
+        show says otherwise. While the link is down they stay, drawn as held, and go at the reconnect. A held key remembers the aria-disabled it had before the hold and gives it back on release (F9).
+      - >-
+        The stale-tab BroadcastChannel is the small window's to skip (F7): the wrapper's web views share one data store,
+        so every page of the origin hears it. staleChannelAllowed(sessionMode) (core/session-window.ts) gates staleChannel():
+        in session mode it returns null, so there is no "attached", no "who", and no reaction to another window's
+        reconnect.
+      - >-
+        An app-opened card keeps the decisions that do not approve (NON_APPROVING_DECISIONS: deny, reject, stop; the
+        kernel's CLICK_DENY_DECISIONS, W3) and drops the rest. The test reads the kernel's decision table
+        (session-window-cards.test.ts). A card being answered is counted in decide() (AnswersInFlight, F4/W4): an Enter in
+        a question counts too, and two answers in flight do not clear each other.
+      - >-
+        Open in Gnomon lands in the main window even with its composer focused: the landing (landOnCard) stops only when
+        the person types after the press (a trusted beforeinput sets landTyped; landingHolds), never because of where
+        the focus is, so the draft stays and the card takes the focus (B1, A2). Only the trusted input of the main
+        composer counts as typing (W2).
+      - >-
+        Strip, Stop, the card keys and the composer keep their size and place between states (colour, rule and the
+        read-only flag only), so nothing moves on the first press.
+      - >-
+        An app-opened window with approving off draws no approving key (render.ts appWindowView): only Deny and Open
+        in Gnomon. The page never offers what the kernel refuses.
+      - >-
+        Session mode shows no sessions, decisions pane, workshop, palette, Settings, run mode menu or new-session sheet,
+        and their openers do nothing (app.ts guards, run ids and sessionShortcutOf). Its focus is its one session.
+      - >-
+        The session record is in sessionStorage (one per tab), written only by the small window. The main window
+        writes no record. localStorage is shared by both windows, and the small window writes no key of its own: the
+        pin, the prefs cache from the kernel's preferences, the offer day key and the liability ack, the same values
+        the main window writes.
+      - gui.show is parsed only by validateGuiShow (core/session-show.ts); a show the validator refuses is answered with nothing.
+      - >-
+        In use is checked before the same session: a show while the person is typing, has a draft, or a card is being
+        answered answers in-use and changes nothing (the first show after launch, which names the app, is the one
+        exception). Focus is read from the page (the window is woken and the document has focus), not from listeners.
+      - >-
+        The keys that approve or answer are held (aria-disabled with data-sw-held) while the window is not live, and
+        released only where the gate set the mark; in the main window an app raise holds them for the wait and for the
+        stack's card guard (the same instant: the two agree, they do not stack). Open in Gnomon is never held.
+      - >-
+        The main window after a show (window main) shows the same strip above its composer until the first press that
+        counts; the strip goes after that press's click (never on pointerdown: a layout move under the pointer loses it),
+        and a key other than Tab passes it at once, so ⌘K and the other shortcuts work after the wake. The held keys of
+        the main window are the same marks as the small window's (HELD_KEYS, stack and pinned) and are drawn by paintArmed
+        only, so they are held for exactly as long as presses are refused. gui.open (main only, the person's own press)
+        always lands: it passes the strip, closes the palette and Settings (unsaved rules keep Settings open, and then it
+        lands on the session only), focuses the session and the card itself, arms the wait and holds the keys, and never
+        its Allow. A gui.open that the validator refuses lands nothing.
+      - >-
+        A bare backtick is refused unless the target is a text field (the microphone toggle is not the small window's).
+        Space on a focused Open in Gnomon takes the press while held; Enter does not. Tab from the page takes the strip.
+      - >-
+        The main window's R3 guard counts no press for the wait after an app raise, and refuses the second click of a
+        double click; with no raise it is inert and a person notices nothing. The cards-settling half of the held look
+        reads stackMovedAt through epochOfPerf (performance clock to Date.now clock); comparing the two clocks directly
+        made that half never true.
+      - 'Text is set with textContent only: names, titles and identifiers never pass through innerHTML.'
+    checks:
+      - test/session-window.test.ts
+      - test/session-window-dom.test.ts
+      - test/session-window-page.test.ts (the real app.ts in session mode over the preview kernel)
+      - test/session-window-browser.test.ts (GNOMON_BROWSER_TESTS=1, real Chrome)
+      - test/gui.test.ts (the launch fragment forms)

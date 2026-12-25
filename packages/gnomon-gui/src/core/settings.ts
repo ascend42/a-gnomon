@@ -28,6 +28,7 @@ import { canAttach, voiceStatusOf } from './voice.js';
 import { rungOf, RUNG_NAME } from './voice-ladder.js';
 import { emptyLocalUi, localSection, type LocalUi } from './local-model.js';
 import type { RulesBlockView } from './rules.js';
+import type { MiniDoc, MiniEl } from './render.js';
 import { emptyMcpUi, mcpSection, type McpUi } from './mcp-servers.js';
 import { keptRows, type KeptUi } from './tools-drawer.js';
 
@@ -136,9 +137,11 @@ export type SettingRow =
   | { kind: 'request'; id: string; label: string; chip: string; line: string; keys: FormKey[]; how: string }
   | { kind: 'term'; id: string; text: string; code: string }
   // #gui-rules-view (8.0:rules-view): the Rules block (rule-row + rules-save-bar); its keys have their own press path
-  | { kind: 'rules'; id: string; view: RulesBlockView };
+  | { kind: 'rules'; id: string; view: RulesBlockView }
+  // #gui-connected-apps: rows its own panel draws (ui/apps-panel.ts); its `app:` keys have their own press path
+  | { kind: 'drawn'; id: string; draw: (doc: MiniDoc) => MiniEl[] };
 
-export type SectionId = 'appearance' | 'layout' | 'voice' | 'local-model' | 'mcp-servers' | 'permissions' | 'rules' | 'about';
+export type SectionId = 'appearance' | 'layout' | 'voice' | 'local-model' | 'mcp-servers' | 'connected-apps' | 'permissions' | 'rules' | 'about';
 export interface SettingsSection {
   id: SectionId;
   title: string;
@@ -201,6 +204,8 @@ export function unlockSeenOf(rows: Iterable<{ kind: string; at?: string; princip
 export const UNLOCK_BOUNDS_TEXT = 'It ends when the screen locks, the Mac sleeps or you switch user, and at the latest after 12 h or 512 signatures (an older Touch ID helper ends it sooner: 15 min idle, 60 min, 64).';
 
 export interface SettingsInput {
+  /** #gui-connected-apps: the section and the focused folder's rows, drawn by ui/apps-panel.ts */
+  apps?: { section: SettingsSection; folder: SettingRow | null };
   theme: ThemeChoice;
   motion: 'reduce' | 'system';
   prefersDark: boolean;
@@ -342,6 +347,9 @@ export function settingsModel(i: SettingsInput): SettingsSection[] {
     });
     permissions.push({ kind: 'readonly', id: 'mode-ceiling', label: 'Mode ceiling', value: `${m.ceiling}${m.level ? ` at ${m.level}` : ''}`, how: 'Kernel-owned (§3.4 strictness): strictness levels are not built yet, so the ceiling allows all three modes. A choice above it shows disabled with its reason.' });
   }
+  // #gui-connected-apps, screen G: the folder's own two switches, straight under its run mode
+  const folderMode = permissions.findIndex((r) => r.id === 'folder-mode');
+  if (i.apps?.folder && m?.repo) permissions.splice(folderMode + 1, 0, i.apps.folder);
   if (i.sessionModel !== undefined) {
     // #gui-model-picker: read-only here (the slot repaints live); the switch is the chat header's model ▾
     permissions.push({ kind: 'readonly', id: 'session-model', label: 'Session model', value: i.sessionModel, how: 'Switch it from the chat header’s model ▾: the conversation continues, the prompt cache restarts. Claude Code checks the model; a running turn finishes first.', slot: 'session-model' });
@@ -390,6 +398,8 @@ export function settingsModel(i: SettingsInput): SettingsSection[] {
     withKept(localSection({ status: s, ui: i.local?.ui ?? emptyLocalUi(), loopsUsing: i.local?.loopsUsing ?? [], time: fmt }), i.kept),
     // #gui-mcp-servers (T-2026-10-23-003): the human's own MCP servers and the first-party Paradigm MCP, kernel-owned
     mcpSection({ status: s, ui: i.mcp?.ui ?? emptyMcpUi(), hsid: i.mcp?.hsid ?? null }),
+    // #gui-connected-apps: which other apps may see the sessions, and what they get
+    ...(i.apps ? [i.apps.section] : []),
     { id: 'permissions', title: 'Permissions', rows: permissions },
     // #gui-rules-view (Mika C1): Settings › Permissions › Rules, its own focusable heading for "Rules…" and the mode menu
     ...(i.rules ? [{ id: 'rules' as const, title: 'Permissions › Rules', owner: '· kernel-owned', intro: 'Every Always rule: what it allows, where and since when. Turn one off for a time, back on, or remove it; changes wait for one Save.', rows: [{ kind: 'rules' as const, id: 'rules', view: i.rules }] }] : []),

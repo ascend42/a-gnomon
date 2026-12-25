@@ -31,6 +31,8 @@
 
 export const PIN_KEY = 'gnomon.kernelPublicKey.v1';
 const B64URL = /^[A-Za-z0-9_-]+$/;
+/** The kernel's hsid forms (the contract's HSID_PATTERN): a ULID body for v1, 26 Crockford characters for v1d. */
+const HSID = /^hsid:(v1:[0-7][0-9A-HJKMNP-TV-Z]{25}|v1d:[0-9A-HJKMNP-TV-Z]{26})$/;
 
 export interface LaunchFragment {
   launchToken: string;
@@ -39,6 +41,9 @@ export interface LaunchFragment {
   cwd?: string;
   /** The kernel's first-frame look hint, when present. boot.js used it already; nothing else reads it. */
   look?: LaunchLook;
+  /** #session-window (design 4b): the small window's launch names its session; absent for the main window. */
+  window?: 'session';
+  hsid?: string;
 }
 
 /** The closed look hint of a launch fragment. */
@@ -145,7 +150,16 @@ export function parseLaunchFragment(hash: string): LaunchFragment | null {
   const kernelPublicKey = params.get('k');
   const cwd = params.get('cwd');
   const lookRaw = params.get('look');
-  if (!launchToken || !kernelPublicKey || params.size !== 2 + (cwd === undefined ? 0 : 1) + (lookRaw === undefined ? 0 : 1)) return null;
+  // #session-window (design 4b): `window=session&hsid=<hsid>` (after `look`, never with a `cwd`) is the small window's
+  // launch; both or neither. The hsid is the kernel's closed form, checked here before anything uses it.
+  const windowRaw = params.get('window');
+  const hsidRaw = params.get('hsid');
+  const sessionForm = windowRaw !== undefined || hsidRaw !== undefined;
+  if (sessionForm && (windowRaw !== 'session' || hsidRaw === undefined || !HSID.test(hsidRaw) || cwd !== undefined)) return null;
+  // the kernel's order after `k`: [look], window, hsid (boot.js's pattern reads only the look hint)
+  if (sessionForm && [...params.keys()].slice(2).join(',') !== (lookRaw !== undefined ? 'look,window,hsid' : 'window,hsid')) return null;
+  const optional = [cwd, lookRaw, windowRaw, hsidRaw].filter((v) => v !== undefined).length;
+  if (!launchToken || !kernelPublicKey || params.size !== 2 + optional) return null;
   if (!B64URL.test(launchToken) || !B64URL.test(kernelPublicKey)) return null;
   if (launchToken.length > 128 || kernelPublicKey.length > 256) return null;
   // the look is the KERNEL's, like the token and the key: one of two values, in the kernel's place (the third key,
@@ -160,6 +174,7 @@ export function parseLaunchFragment(hash: string): LaunchFragment | null {
     else return null;
   }
   const hinted = look === undefined ? {} : { look };
+  if (sessionForm) return { launchToken, kernelPublicKey, ...hinted, window: 'session', hsid: hsidRaw };
   // a malformed hint drops the hint, never the launch: the token and key are the kernel's, the hint is a terminal's claim
   if (cwd !== undefined && cwdHintOf(cwd) !== null) return { launchToken, kernelPublicKey, ...hinted, cwd };
   return { launchToken, kernelPublicKey, ...hinted };

@@ -50,6 +50,7 @@ function rig() {
           return { ok: true, credential: 'read-token', principal: HUMAN, tokenId: 'rtk:T', expiresAt: new Date(Date.now() + 60_000).toISOString() };
         }
         Object.assign(s, { principalKind: p.who.kind, credential: p.who.credential ?? 'device', features: p.who.features ?? ['rooms'], deviceId: 'dev:01JZ0000000000000000000001' });
+        if (p.who.credential === 'gui') Object.assign(s, { openedByApp: false }); // a page the person opened
         if (p.who.credential === 'gui') return { ok: true, credential: 'gui', principal: HUMAN, deviceId: 'dev:01JZ0000000000000000000001', via: 'launch', guiToken: 'g', commit: () => undefined, abort: () => undefined };
         return { ok: true, credential: 'device', principal: HUMAN, principalKind: p.who.kind, deviceId: 'dev:01JZ0000000000000000000001', keyId: 'k' };
       },

@@ -257,6 +257,24 @@ export async function shootLeaf({ chrome, url, width, height, clip = false, time
           await sleep(a.settle ?? 120);
           continue;
         }
+        if (a.holdPress) {
+          // #gui-session-window: a press the person holds down for `ms` on the element, then releases on the same point
+          const c = await centre(a.holdPress);
+          await mouse('mouseMoved', c.x, c.y, { button: 'none' });
+          await mouse('mousePressed', c.x, c.y);
+          await sleep(a.ms ?? 800);
+          await mouse('mouseReleased', c.x, c.y);
+          await sleep(a.settle ?? 120);
+          continue;
+        }
+        if (a.rightPress) {
+          // #gui-connected-apps: a second button that goes down and is never seen to come up (a menu took its release)
+          const c = await centre(a.rightPress);
+          await mouse('mouseMoved', c.x, c.y, { button: 'none' });
+          await mouse('mousePressed', c.x, c.y, { button: 'right', buttons: 2 });
+          await sleep(a.settle ?? 120);
+          continue;
+        }
         if (a.again) {
           // a person's double press: the second press lands where the first did, at once. (Resolving the selector
           // again cost a page evaluate between the presses, which under load waited out the page's own work; and

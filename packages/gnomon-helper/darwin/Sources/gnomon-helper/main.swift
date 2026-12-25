@@ -21,6 +21,10 @@
 //                                  their public keys. Then the negative case: a NEW, unevaluated context with
 //                                  interactionNotAllowed must fail to sign with the root key, showing no dialog.
 //                                  Prints one JSON line; exit 0 only when every check holds.
+//   gnomon-helper app-check        (1.13.0) one-shot, per app connection: the app's socket is fd 3 (never read; only its
+//                                  peer token). stdin is the kernel's channel. Two requests, then exit: app.check.a (the
+//                                  peer's code: team, identifier, profile, cdhash, version) and app.check.b (the peer token
+//                                  again: pid and pidversion). AppIdentity.swift.
 //   gnomon-helper once             one request line in, one reply line out
 //                                  (root signatures from the CLI; no observer,
 //                                  it holds nothing past its one reply)
@@ -62,6 +66,8 @@
 //   (v2) arm.close-all                        → {closed: n}
 //   (v2) conn.close {connId}                  → {dropped, arms[]}  the connection's unlock and every arm naming it
 //   (v2) push {push:"session", cause, arms[], unlocks, seq}   unsolicited, after invalidating everything
+//   (1.13.0) decision.sign with cardKind app-pair             one gnomon-app-grant:v1 row (AppIdentity.swift), kernel caller only
+//   app-check only: app.check.a → {check:{ok, …} | {ok:false, why, pid, pidVersion}}, then app.check.b → {check:{ok, pid, pidVersion}}
 //
 // Refuses to run sandboxed (P8-D68): {"ok":false,"error":"sandboxed"}, exit 3.
 
@@ -94,7 +100,9 @@ if isSandboxed() {
     exit(3)
 }
 
-let server = Server(wrapper: wrapperCapture.map { SystemWrapperProbe($0) } ?? NoWrapperChannel())
+// 1.13.0 (AppIdentity.swift): only the app-check child has the app checks; it never takes fd 3 at startup (wrapperCapture)
+let server = Server(wrapper: wrapperCapture.map { SystemWrapperProbe($0) } ?? NoWrapperChannel(),
+                    appCheck: arguments.first == "app-check" ? AppCheckSession(probe: SystemAppProbe()) : nil)
 
 switch arguments.first {
 case "serve":
@@ -112,6 +120,9 @@ case "serve":
     exit(0)
 case "once":
     exit(server.serve(onlyOne: true, output: output))
+case "app-check":
+    // 1.13.0: the kernel's stdin is the request channel; the app's socket is fd 3 and is never read (Server.serve exits after B)
+    exit(server.serve(onlyOne: false, output: output))
 case "probe-decision":
     guard arguments.count == 2, let gen = try? generation(["gen": arguments[1]]) else {
         FileHandle.standardError.write(Data("usage: gnomon-helper probe-decision <gen>\n".utf8))
@@ -120,6 +131,6 @@ case "probe-decision":
     output.emit(replyLine(probeDecision(gen: gen)))
     exit(0)
 default:
-    FileHandle.standardError.write(Data("usage: gnomon-helper --version | serve | once | probe-decision <gen>\n".utf8))
+    FileHandle.standardError.write(Data("usage: gnomon-helper --version | serve | once | app-check | probe-decision <gen>\n".utf8))
     exit(64)
 }

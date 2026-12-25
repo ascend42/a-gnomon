@@ -744,6 +744,10 @@ export function mountSlashMenu(doc: Document, d: SlashMenuDeps): SlashMenu {
   let clockTimer: ReturnType<typeof setInterval> | null = null;
   const flow = new SlashFlow({
     ...d,
+    // read on every list, not copied at mount: the small window's list changes with the mode (#session-window, M1)
+    get commands() {
+      return d.commands;
+    },
     call,
     repaint: () => paint(),
     live: (t) => void (say.textContent = t),

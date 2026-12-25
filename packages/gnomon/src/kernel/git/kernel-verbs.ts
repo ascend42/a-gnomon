@@ -66,7 +66,7 @@ export interface VerbSession {
   /** a loop session (^loop-origin-clamp): never runs a verb */
   loop: boolean;
   /**
-   * #session-taint (8.2.4, ^session-taint-clamp): the session took in outside text (web result, loop origin, peer send,
+   * #session-taint (8.2.4, ^session-taint-clamp): the session took in outside text (web result, loop origin,
    * inherited). Absent ⇒ clean. gnomon_check refuses its auto pass on a tainted session.
    */
   tainted?: boolean;

@@ -45,6 +45,12 @@ impl LaunchGrant {
     pub fn url(&self) -> String {
         format!("http://127.0.0.1:{}/#launch={}&k={}{}", self.port, self.launch_token, self.kernel_public_key, self.look.map_or("", Look::fragment))
     }
+
+    /// The small session window's page URL (design 4b): the same grant, then `window=session` and the session's
+    /// `hsid`, both from this file's closed forms (the hsid was checked by [`hsid_ok`] when the line was parsed).
+    pub fn url_session(&self, hsid: &str) -> String {
+        format!("{}&window=session&hsid={}", self.url(), hsid)
+    }
 }
 
 /// #setup-endpoint grant (`{t:'setup',port,setupToken,setupPublicKey,bundleHash,expiresAt}`): ^setup-token is
@@ -69,6 +75,52 @@ impl SetupGrant {
     }
 }
 
+/// The windows an app's show or raise may name (the kernel's closed set): `small` is the session window (design 4b),
+/// `main` is Gnomon's own window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppWindow {
+    Small,
+    Main,
+}
+
+/// `{t:'show', window, showId, hsid, keyboard, launch?}`: the kernel asks for one session to be shown. The launch
+/// fields are present only when the small window is not open yet (the wrapper said `open:false`); they are the same
+/// grant as `launch`. Debug carries the redacted grant only.
+#[derive(Debug)]
+pub struct ShowLine {
+    pub window: AppWindow,
+    pub show_id: String,
+    pub hsid: String,
+    pub keyboard: bool,
+    pub launch: Option<LaunchGrant>,
+}
+
+/// `{t:'raise', window, keyboard, showId?}`: the kernel has the page's answer (`shown`, or the open-main press) and
+/// lets the wrapper bring the window to the front. `showId` is required for the small window; `keyboard` says whether
+/// the window may take the keyboard (false by default; an open-main press is a press in Gnomon, so the kernel sends true).
+#[derive(Debug, PartialEq, Eq)]
+pub struct RaiseLine {
+    pub window: AppWindow,
+    pub keyboard: bool,
+    pub show_id: Option<String>,
+}
+
+/// `{v:1, t:'raised', window, showId?, ok}`: the wrapper's answer to one `raise` (design 4b, Aegis rule 10). The small
+/// window's raise always names its show; the main window's names one only when its raise did. `ok` is true only when
+/// the window was brought forward; a window that is not built, or a raise that fails, answers false. Built with
+/// serde_json, so no text of the kernel's can reach the line.
+pub fn raised_line(window: AppWindow, show_id: Option<&str>, ok: bool) -> String {
+    let window = match window {
+        AppWindow::Small => "small",
+        AppWindow::Main => "main",
+    };
+    let mut line = serde_json::json!({ "v": 1, "t": "raised", "window": window, "ok": ok });
+    if let Some(id) = show_id {
+        line["showId"] = serde_json::Value::String(id.to_string());
+    }
+    line.to_string()
+}
+
 #[derive(Debug)]
 pub enum ChannelLine {
     Up,
@@ -77,6 +129,8 @@ pub enum ChannelLine {
     LaunchFailed { message: String },
     Refused { code: String, reason: String, message: String, next: Vec<String> },
     Down { reason: String },
+    Show(ShowLine),
+    Raise(RaiseLine),
 }
 
 fn b64url(s: &str, max: usize) -> bool {
@@ -87,8 +141,52 @@ fn bundle_hash(s: &str) -> bool {
     s.len() == 71 && s.starts_with("sha256:") && s[7..].bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// A ULID (the contract's ULID_PATTERN: uppercase Crockford base32, first character 0 to 7).
+fn ulid_ok(s: &str) -> bool {
+    s.len() == 26 && s.as_bytes()[0].is_ascii_digit() && s.as_bytes()[0] <= b'7' && s.bytes().all(|b| b.is_ascii_digit() || (b.is_ascii_uppercase() && !matches!(b, b'I' | b'L' | b'O' | b'U')))
+}
+
+/// An hsid (the contract's HSID_PATTERN): `hsid:v1:<ULID>` or `hsid:v1d:<26 Crockford characters>`. Nothing else
+/// can reach a page URL.
+pub fn hsid_ok(s: &str) -> bool {
+    if let Some(body) = s.strip_prefix("hsid:v1:") {
+        return ulid_ok(body);
+    }
+    if let Some(body) = s.strip_prefix("hsid:v1d:") {
+        return body.len() == 26 && body.bytes().all(|b| b.is_ascii_digit() || (b.is_ascii_uppercase() && !matches!(b, b'I' | b'L' | b'O' | b'U')));
+    }
+    false
+}
+
 fn text(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or("").chars().take(4000).collect()
+}
+
+fn app_window(v: &Value) -> Option<AppWindow> {
+    match v.get("window").and_then(Value::as_str) {
+        Some("small") => Some(AppWindow::Small),
+        Some("main") => Some(AppWindow::Main),
+        _ => None,
+    }
+}
+
+/// The launch fields of a `launch` line (also carried by a `show` line that opens the small window). `what` names the
+/// line in the refusal. A PRESENT look that is not one of the two strings refuses the line.
+fn launch_fields(v: &Value, what: &'static str) -> Result<LaunchGrant, &'static str> {
+    let port = v.get("port").and_then(Value::as_u64).filter(|p| (1..=65535).contains(p)).ok_or(if what == "launch line" { "launch line: bad port" } else { "show line: bad port" })? as u16;
+    let launch_token = v.get("launchToken").and_then(Value::as_str).filter(|s| b64url(s, 128)).ok_or(if what == "launch line" { "launch line: bad launchToken" } else { "show line: bad launchToken" })?.to_string();
+    let kernel_public_key = v.get("kernelPublicKey").and_then(Value::as_str).filter(|s| b64url(s, 256)).ok_or(if what == "launch line" { "launch line: bad kernelPublicKey" } else { "show line: bad kernelPublicKey" })?.to_string();
+    let bundle_hash = v.get("bundleHash").and_then(Value::as_str).filter(|s| bundle_hash(s)).ok_or(if what == "launch line" { "launch line: bad bundleHash" } else { "show line: bad bundleHash" })?.to_string();
+    // optional (an older kernel sends none); a PRESENT value that is not one of the two strings refuses the line
+    let look = match v.get("look") {
+        None => None,
+        Some(l) => Some(match l.as_str() {
+            Some("day") => Look::Day,
+            Some("night") => Look::Night,
+            _ => return Err(if what == "launch line" { "launch line: bad look" } else { "show line: bad look" }),
+        }),
+    };
+    Ok(LaunchGrant { port, launch_token, kernel_public_key, bundle_hash, look })
 }
 
 /// Parse one channel line. `Err` carries a reason that never includes the line itself.
@@ -102,21 +200,32 @@ pub fn parse_line(line: &str) -> Result<ChannelLine, &'static str> {
     }
     match v.get("t").and_then(Value::as_str) {
         Some("up") => Ok(ChannelLine::Up),
-        Some("launch") => {
-            let port = v.get("port").and_then(Value::as_u64).filter(|p| (1..=65535).contains(p)).ok_or("launch line: bad port")? as u16;
-            let launch_token = v.get("launchToken").and_then(Value::as_str).filter(|s| b64url(s, 128)).ok_or("launch line: bad launchToken")?.to_string();
-            let kernel_public_key = v.get("kernelPublicKey").and_then(Value::as_str).filter(|s| b64url(s, 256)).ok_or("launch line: bad kernelPublicKey")?.to_string();
-            let bundle_hash = v.get("bundleHash").and_then(Value::as_str).filter(|s| bundle_hash(s)).ok_or("launch line: bad bundleHash")?.to_string();
-            // optional (an older kernel sends none); a PRESENT value that is not one of the two strings refuses the line
-            let look = match v.get("look") {
-                None => None,
-                Some(l) => Some(match l.as_str() {
-                    Some("day") => Look::Day,
-                    Some("night") => Look::Night,
-                    _ => return Err("launch line: bad look"),
-                }),
+        Some("launch") => Ok(ChannelLine::Launch(launch_fields(&v, "launch line")?)),
+        Some("show") => {
+            let window = app_window(&v).ok_or("show line: bad window")?;
+            let show_id = v.get("showId").and_then(Value::as_str).filter(|s| ulid_ok(s)).ok_or("show line: bad showId")?.to_string();
+            let hsid = v.get("hsid").and_then(Value::as_str).filter(|s| hsid_ok(s)).ok_or("show line: bad hsid")?.to_string();
+            let keyboard = v.get("keyboard").and_then(Value::as_bool).ok_or("show line: bad keyboard")?;
+            // the launch fields come only with a small window that is not open; the main window never takes them
+            let launch = match (window, v.get("launchToken").is_some()) {
+                (AppWindow::Main, true) => return Err("show line: the main window takes no launch"),
+                (AppWindow::Main, false) => None,
+                (AppWindow::Small, false) => None,
+                (AppWindow::Small, true) => Some(launch_fields(&v, "show line")?),
             };
-            Ok(ChannelLine::Launch(LaunchGrant { port, launch_token, kernel_public_key, bundle_hash, look }))
+            Ok(ChannelLine::Show(ShowLine { window, show_id, hsid, keyboard, launch }))
+        }
+        Some("raise") => {
+            let window = app_window(&v).ok_or("raise line: bad window")?;
+            let keyboard = v.get("keyboard").and_then(Value::as_bool).ok_or("raise line: bad keyboard")?;
+            let show_id = match v.get("showId") {
+                None => None,
+                Some(x) => Some(x.as_str().filter(|s| ulid_ok(s)).ok_or("raise line: bad showId")?.to_string()),
+            };
+            if window == AppWindow::Small && show_id.is_none() {
+                return Err("raise line: the small window names its show");
+            }
+            Ok(ChannelLine::Raise(RaiseLine { window, keyboard, show_id }))
         }
         Some("setup") => {
             let port = v.get("port").and_then(Value::as_u64).filter(|p| (1..=65535).contains(p)).ok_or("setup line: bad port")? as u16;
@@ -268,6 +377,97 @@ mod tests {
         assert!(!format!("{:?}", g).contains(&tok));
         for bad in [l.replace(&tok, "short"), l.replace(&tok, &"A".repeat(44)), l.replace("4321", "0"), l.replace("sha256:", "md5:")] {
             assert!(parse_line(&bad).is_err(), "{bad}");
+        }
+    }
+
+    const SHOW_ID: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const HSID: &str = "hsid:v1:01ARZ3NDEKTSV4RRFFQ69G5FAV";
+
+    fn show(window: &str, extra: &str) -> String {
+        format!(r#"{{"v":1,"t":"show","window":"{window}","showId":"{SHOW_ID}","hsid":"{HSID}","keyboard":false{extra}}}"#)
+    }
+
+    fn launch_extra() -> String {
+        format!(r#","port":4321,"launchToken":"{TOKEN}","kernelPublicKey":"{KEY}","bundleHash":"sha256:{}""#, "a".repeat(64))
+    }
+
+    #[test]
+    fn a_show_for_the_small_window_with_a_grant_parses_and_builds_the_session_url() {
+        let ChannelLine::Show(sh) = parse_line(&show("small", &launch_extra())).unwrap() else { panic!("not a show") };
+        assert_eq!(sh.window, AppWindow::Small);
+        assert_eq!(sh.show_id, SHOW_ID);
+        assert_eq!(sh.hsid, HSID);
+        assert!(!sh.keyboard);
+        let g = sh.launch.expect("a grant for a window that is not open");
+        assert_eq!(g.url_session(HSID), format!("http://127.0.0.1:4321/#launch={TOKEN}&k={KEY}&window=session&hsid={HSID}"));
+        let dbg = format!("{g:?}");
+        assert!(!dbg.contains(TOKEN) && !dbg.contains(KEY), "{dbg}");
+    }
+
+    #[test]
+    fn a_show_without_a_grant_parses_for_an_open_small_window_and_for_the_main_window() {
+        let ChannelLine::Show(sh) = parse_line(&show("small", "")).unwrap() else { panic!() };
+        assert!(sh.launch.is_none());
+        let ChannelLine::Show(m) = parse_line(&show("main", "")).unwrap() else { panic!() };
+        assert_eq!(m.window, AppWindow::Main);
+        assert!(m.launch.is_none());
+    }
+
+    #[test]
+    fn falsifier_a_show_outside_its_closed_forms_is_refused() {
+        for bad in [
+            show("page", ""),
+            show("small", "").replace(SHOW_ID, "01arz3ndektsv4rrffq69g5fav"),
+            show("small", "").replace(SHOW_ID, "81ARZ3NDEKTSV4RRFFQ69G5FAV"),
+            show("small", "").replace(SHOW_ID, "01ARZ3NDEKTSV4RRFFQ69G5FA"),
+            show("small", "").replace(HSID, "hsid:v1:short"),
+            show("small", "").replace(HSID, "hsid:v2:01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+            show("small", "").replace(HSID, "hsid:v1:01ARZ3NDEKTSV4RRFFQ69G5FAV&window=main"),
+            show("small", "").replace(r#""keyboard":false"#, r#""keyboard":"no""#),
+            show("small", "").replace(r#","keyboard":false"#, ""),
+            show("small", &launch_extra().replace(TOKEN, "a b")),
+            show("small", &format!("{},\"look\":\"x\"", launch_extra())),
+            show("small", r#","launchToken":"tok""#),
+            show("main", &launch_extra()),
+        ] {
+            assert!(parse_line(&bad).is_err(), "must refuse {bad}");
+        }
+    }
+
+    #[test]
+    fn a_raised_line_names_its_window_show_and_answer() {
+        let small: serde_json::Value = serde_json::from_str(&raised_line(AppWindow::Small, Some(SHOW_ID), true)).unwrap();
+        assert_eq!(small, serde_json::json!({"v":1,"t":"raised","window":"small","showId":SHOW_ID,"ok":true}));
+        let no: serde_json::Value = serde_json::from_str(&raised_line(AppWindow::Small, Some(SHOW_ID), false)).unwrap();
+        assert_eq!(no["ok"], serde_json::Value::Bool(false));
+        let main: serde_json::Value = serde_json::from_str(&raised_line(AppWindow::Main, None, true)).unwrap();
+        assert_eq!(main, serde_json::json!({"v":1,"t":"raised","window":"main","ok":true}));
+        let main_show: serde_json::Value = serde_json::from_str(&raised_line(AppWindow::Main, Some(SHOW_ID), true)).unwrap();
+        assert_eq!(main_show["showId"], serde_json::Value::String(SHOW_ID.into()));
+        // the line is one line: no newline inside it, and the kernel's own reader accepts it as a JSON object
+        assert!(!small.to_string().contains('\n'));
+    }
+
+    #[test]
+    fn a_raise_names_its_window_keyboard_and_show() {
+        let small = format!(r#"{{"v":1,"t":"raise","window":"small","keyboard":false,"showId":"{SHOW_ID}"}}"#);
+        let ChannelLine::Raise(r) = parse_line(&small).unwrap() else { panic!() };
+        assert_eq!(r, RaiseLine { window: AppWindow::Small, keyboard: false, show_id: Some(SHOW_ID.into()) });
+        // open-main: the main window, no show, keyboard true (a press in Gnomon)
+        let ChannelLine::Raise(m) = parse_line(r#"{"v":1,"t":"raise","window":"main","keyboard":true}"#).unwrap() else { panic!() };
+        assert_eq!(m, RaiseLine { window: AppWindow::Main, keyboard: true, show_id: None });
+    }
+
+    #[test]
+    fn falsifier_a_raise_outside_its_closed_forms_is_refused() {
+        for bad in [
+            r#"{"v":1,"t":"raise","window":"small","keyboard":false}"#,
+            r#"{"v":1,"t":"raise","window":"main"}"#,
+            r#"{"v":1,"t":"raise","window":"other","keyboard":false}"#,
+            r#"{"v":1,"t":"raise","window":"main","keyboard":"yes"}"#,
+            r#"{"v":1,"t":"raise","window":"main","keyboard":false,"showId":"bad"}"#,
+        ] {
+            assert!(parse_line(bad).is_err(), "must refuse {bad}");
         }
     }
 }

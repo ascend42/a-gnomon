@@ -28,7 +28,7 @@ import { CLIENT_RELAYS, HUMAN_DEVICE_VERBS, VERBS, type Access, type VerbDescrip
 export type MatrixClass = keyof VerbDescriptor['access'];
 
 /** The §5 matrix columns, in order. */
-export const MATRIX_CLASSES: readonly MatrixClass[] = Object.freeze(['human', 'agent', 'session', 'mod', 'voice', 'readToken', 'peer'] as const);
+export const MATRIX_CLASSES: readonly MatrixClass[] = Object.freeze(['human', 'agent', 'session', 'mod', 'voice', 'readToken', 'peer', 'app'] as const);
 
 export type MethodTiers = Readonly<Record<MatrixClass, Access>>;
 
@@ -119,6 +119,8 @@ export const RELAY_TIERS: MethodTiers = Object.freeze({
   voice: 'caller principal',
   readToken: false,
   peer: false,
+  // #app-link (8.4): an app's kind is never a client of a relay
+  app: false,
 });
 
 /** Build the kernel's registry from the contracts' descriptors (throws on a descriptor with a missing tier). */

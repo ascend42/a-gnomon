@@ -88,7 +88,8 @@ describe('human-device verbs (gui.open, rules.revoke, daemon.stop)', () => {
     expect(HUMAN_DEVICE_VERBS.map((v) => v.n)).toEqual([13, 14, 15]);
     for (const v of HUMAN_DEVICE_VERBS) {
       expect(v.humanOnly).toBe(true);
-      expect(v.access).toEqual({ human: 'verified human device', agent: false, session: false, mod: false, voice: false, readToken: false, peer: false });
+      // 8.4:app-link: the app column is false on every verb
+      expect(v.access).toEqual({ human: 'verified human device', agent: false, session: false, mod: false, voice: false, readToken: false, peer: false, app: false });
       expect(CLIENT_METHODS).toContain(v.verb);
     }
     expect(VERBS).toHaveLength(12); // law 3's twelve kernel verbs are unchanged
@@ -137,8 +138,8 @@ describe('drain-and-resume wire (§2.4 rule 11, T-2026-10-19-014 B1/B2; Aegis M1
 
 describe('reserved values', () => {
   it('hello features, reasons, card kind and expiry why', () => {
-    // 8.3:linked-sessions reserved rooms and prefs after the two P8-D98 features
-    expect([...RESERVED_HELLO_FEATURES]).toEqual(['journal.cursor', 'session.resume', 'rooms', 'prefs']);
+    // 8.3:linked-sessions reserved rooms and prefs after the two P8-D98 features; 8.4:app-link reserves apps
+    expect([...RESERVED_HELLO_FEATURES]).toEqual(['journal.cursor', 'session.resume', 'rooms', 'prefs', 'apps']);
     expect(D98_REASON_ROUTES).toMatchObject({
       'stale-claim': { code: 'CAS_LOST' }, 'claim-expired': { code: 'CAS_LOST' }, 'claim-superseded': { code: 'CAS_LOST' },
       'cursor-epoch': { code: 'BAD_REQUEST' }, draining: { code: 'ENGINE' },

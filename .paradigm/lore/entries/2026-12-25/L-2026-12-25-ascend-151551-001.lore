@@ -1,0 +1,49 @@
+id: L-2026-12-25-ascend-151551-001
+type: milestone
+timestamp: '2026-12-25T15:15:51.271Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'The app link is switched on: what the real kernel showed that a stand-in hid'
+summary: 'The app link (a paired Mac app sees Gnomon''s sessions live and can ask it to show one) was finished and switched on after independent reviews of the kernel, the page, the app kit and the screens. The page had passed all its tests against a stand-in kernel and failed on the real one in four ways: a method that does not exist, a hello feature never asked for, a show that arrived before the page listened, and a status without its stored values. The kit''s client took plain lines as Gnomon''s after the handshake, first in TypeScript and then in a narrower form in Swift. All fixed with tests seen failing first.'
+symbols_touched:
+  - '#app-link'
+  - '#app-host'
+  - '#gui-connected-apps'
+  - '#gui-session-window'
+  - '#gnomon-app-package'
+  - '#app-protocol'
+learnings:
+  - A stand-in that is written beside the page agrees with the page, not with the kernel. Run each surface once against the real daemon before calling it done, and make the stand-in refuse any method the contract does not list.
+  - Check a real answer against its own contract in the test rig, so every test that reads it checks it. Eight existing tests failed at once when status.apps was held to validateAppsSettings.
+  - 'An expected failure (it.fails) proves nothing until it is seen failing for the stated reason: test 4c failed because its row was closed, not because of the kernel gap it named.'
+  - A test that needs a retry or an extra step to pass is evidence. Closing Settings before Accept, and pressing three times, both hid that the test pressed the wrong copy or closed its own row.
+  - 'Two implementations of one reader need one shared list of bad inputs, or they drift: the Swift reader kept a hole after the TypeScript one was closed.'
+  - 'macOS App Sandbox: a file exception does not allow connecting to a Unix socket; an sbpl exception for network-outbound to that one path does (measured on 15.7.3, ad hoc signed).'
+verification:
+  status: partial
+  details:
+    suite: 7431 kernel tests, 2747 page tests, 193 kit tests and 22 Swift tests passed
+    notProved: a real signed app with the signed helper, the check on a real Mac window, a sandboxed app over a running Gnomon
+tags:
+  - app-link
+  - gnomon
+  - testing
+habit_compliance:
+  rate: 33
+  followed: 8
+  skipped: 16
+  partial: 0
+  weakAreas:
+    - verification
+    - documentation
+linked_tasks:
+  - T-2026-12-25-002
+  - T-2026-12-25-003
+  - T-2026-12-25-004
+  - T-2026-12-25-005
+git_context:
+  ref: fe44136fc5d166eb786fbead45c5f64c10ffb8f0
+  branch: feat/sharing
+  dirty: true

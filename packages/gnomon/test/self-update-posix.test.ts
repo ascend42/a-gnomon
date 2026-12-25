@@ -21,7 +21,7 @@ const tmp = (): string => {
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
-const binding = { principal: 'p:local/founder', deviceId: 'dev-1', ns: 'local' };
+const binding = { principal: 'p:local/founder', deviceId: 'dev-1', ns: 'local', openedByApp: false };
 
 describe('kernel-build.json', () => {
   it('is written 0600 and read back', () => {

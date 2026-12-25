@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "authStep",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "clientEphemeral",
+    "sig",
+    "appId"
+  ],
+  "properties": {
+    "clientEphemeral": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/]{87}=$",
+      "x-canonical-base64": true,
+      "x-base64-bytes": 65
+    },
+    "sig": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+      "x-canonical-base64": true
+    },
+    "appId": {
+      "type": "string",
+      "pattern": "^app:[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    }
+  }
+}

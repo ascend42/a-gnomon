@@ -173,7 +173,7 @@ final class SessionWatchTests: XCTestCase {
     }
 
     func testVersionAndProtocol() {
-        XCTAssertEqual(gnomonHelperVersion, "1.12.0")
+        XCTAssertEqual(gnomonHelperVersion, "1.13.0")
         XCTAssertEqual(helperProtocol, "gnomon-helper:v2")
     }
 }

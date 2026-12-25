@@ -521,3 +521,13 @@ describe('log anchor (G-ID-15): read, compare, advance, quarantine; never newLog
     await next.close();
   });
 });
+
+describe('the custody status follows a renewed app certificate (review 6 of the Aegis pass, design line 562)', () => {
+  it('a renewed cert replaces the held one; a failed renewal keeps the held one (its own end still stands)', async () => {
+    const { renewedCustodyCert } = await import('../src/kernel/identity/kernel-custody.js');
+    const held = { cert: null, why: 'helper-too-old' as never, detail: 'old' };
+    const renewed = { cert: { cert: 'c', sig: 's', certKey: 'k', certKeyId: 'sha256:k' } as never, expiresAt: '2030-01-01T00:00:00.000Z' };
+    expect(renewedCustodyCert(held as never, renewed as never)).toBe(renewed);
+    expect(renewedCustodyCert(renewed as never, held as never)).toBe(renewed);
+  });
+});

@@ -264,6 +264,7 @@
             "hello-params",
             "no-shared-client-api",
             "already-authenticated",
+            "app-not-client",
             "no-hello",
             "nonce-used",
             "nonce-expired",
@@ -345,7 +346,12 @@
             "lease-conflict",
             "lease-cap",
             "lease-cooldown",
-            "bad-target"
+            "bad-target",
+            "app-pairing-busy",
+            "app-limit",
+            "app-above-grant",
+            "app-unavailable",
+            "app-window"
           ],
           "x-gnomon-additive": true
         },

@@ -1,0 +1,13 @@
+id: L-2026-12-25-ascend-074743-682
+type: insight
+timestamp: '2026-12-25T07:47:43.275Z'
+author: ascend
+title: Decision TD-2026-12-25-085 recorded
+summary: Companion lore entry for decision record TD-2026-12-25-085. See .paradigm/decisions/TD-2026-12-25-085.yaml.
+symbols_touched:
+  - '#repo-room'
+references:
+  decision_id: TD-2026-12-25-085
+tags:
+  - companion-lore
+  - decision-reference

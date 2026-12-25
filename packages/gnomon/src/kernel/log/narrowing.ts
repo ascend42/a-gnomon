@@ -16,6 +16,7 @@
 const ALWAYS_NARROWING = new Set([
   'approval.rule.revoked', // an Always rule revoked
   'grant.standing.revoked', // the daily standing grant ended
+  'app.revoked', // #app-link: a paired app disconnected or replaced (apps/grants.ts counts it from any key in the chain)
 ]);
 
 /** Does this row only take something away whatever the current state (a pure revocation, a trust cleared)? */
@@ -34,6 +35,7 @@ const ANCHOR_NOW = new Set([
   'approval.rule.revoked',
   'approval.rule.disabled',
   'grant.standing.revoked',
+  'app.revoked', // #app-link: a revoke is anchored at once, like the other revocations
   'approval.strictness.raised',
   'loop.paused',
   'loop.budget.tightened',
