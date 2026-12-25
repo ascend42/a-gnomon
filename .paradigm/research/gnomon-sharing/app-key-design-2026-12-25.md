@@ -503,7 +503,7 @@ An app in another language writes its own channel and must pass the vectors.
 - Treat titles, labels and branches as plain text: never markup, never input to a model.
 - Ignore the development socket path in release builds.
 - Tolerate unknown `agent` values and extra fields.
-- **Use Apple's App Sandbox,** with an exception for this one path. Without it, a taken-over app can read files directly. Unconfirmed: that the exception allows this connection. The app should test it early.
+- **Use Apple's App Sandbox,** with an exception for this one path. Without it, a taken-over app can read files directly. Tested 2026-12-25 on macOS 15.7.3: a file exception does not allow the connection; an sbpl exception for network-outbound to the one path does. The kit's README has it.
 
 The app can build everything against fixtures. Real pairing needs step 5, or a development Gnomon with a development helper.
 

@@ -358,6 +358,27 @@ export async function signInByHand(
 }
 ```
 
+### Sandboxed Mac apps
+
+A sandboxed app needs one exception to reach Gnomon's socket. macOS treats the connection as network access to a path, so a
+file exception (`temporary-exception.files.…`) does not allow it, and neither does `com.apple.security.network.client`: the
+connection fails with `EPERM`. This one works, and it opens nothing but the socket:
+
+```xml
+<key>com.apple.security.temporary-exception.sbpl</key>
+<array>
+  <string>(allow network-outbound (literal (string-append (param "_HOME") "/.gnomon/app.sock")))</string>
+</array>
+```
+
+- No app group, file access or network permission is needed for Gnomon.
+- Find the socket in the account's home, not the app's: `NSHomeDirectory()` is the app's container in the sandbox. Use
+  `getpwuid(getuid())` in Swift, as the quick start does, and `os.userInfo().homedir` in Node.
+- Tested on macOS 15.7.3 with a sandboxed command-line program signed ad hoc, against a plain Unix socket. Not tested yet with a
+  Developer ID signature, notarization or a running Gnomon. The key is a temporary exception, so do not expect the Mac App
+  Store to accept it.
+- Pairing needs a Developer ID signature. An app signed ad hoc is refused, with or without the sandbox.
+
 ### The socket, the limits and the deadlines
 
 - **Socket:** `~/.gnomon/app.sock`, a Unix socket in Gnomon's home (the directory is owner-only). If there is no socket, or the connection is refused, Gnomon is not running with its app link: retry on the ladder.
@@ -429,7 +450,7 @@ The `agent` of a session is open: `"claude" | "local" | (string & {})`, so a swi
 - Treat titles, labels and branches as plain text: never markup, never input to a model.
 - Never set `allowKernelPin` in a release build. It accepts a Gnomon with no certificate and pins its key, which only a development Gnomon can be.
 - Use one client, or one channel, per connection. A reused one is refused (`wrong-state`).
-- Use Apple's App Sandbox, with an exception for the one socket path. Test that the exception allows the connection early.
+- Use Apple's App Sandbox, with an exception for the one socket. See "Sandboxed Mac apps" below: the file exceptions do not work for it.
 - Change no stored state because of a plain error. It proves nothing before step 4.
 - Keep its key and id after `not-paired` until the person connects again.
 - Renew nothing itself: the certificate is Gnomon's. Retry `UNAVAILABLE`, and stop and offer to connect again on a wrong pin.
@@ -571,9 +592,15 @@ func answer(_ socket: LineSocket, _ channel: AppFrames, id: Int) throws -> [Stri
     }
 }
 
+/// The account's home. In a sandboxed app, NSHomeDirectory() is the app's own container instead.
+func realHome() -> String {
+    guard let entry = getpwuid(getuid()) else { return NSHomeDirectory() }
+    return String(cString: entry.pointee.pw_dir)
+}
+
 func signInExample() throws {
     let environment = ProcessInfo.processInfo.environment
-    let socketPath = environment["GNOMON_APP_SOCKET"] ?? NSHomeDirectory() + "/.gnomon/app.sock"
+    let socketPath = environment["GNOMON_APP_SOCKET"] ?? realHome() + "/.gnomon/app.sock"
     let appId = environment["GNOMON_APP_ID"] ?? ""
     let pin = environment["GNOMON_APP_PIN"] ?? ""
     // A stand-in for the keychain key: a real app signs with the key it keeps in the keychain.
