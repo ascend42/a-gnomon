@@ -330,12 +330,21 @@ describe('what the kernel wrote to a session', () => {
 
 describe('the file', () => {
   const ok: Finding = { item: 'i', what: 'w', verdict: 'shown', detail: 'allow' };
-  const seen = { asked: 'free/a.txt', judged: '/r/free/a.txt', named: '/r/free/a.txt', landed: ['/r/free/a.txt'] };
+  const seen = { asked: 'free/a.txt', judged: '/r/free/a.txt', names: ['/r/free/a.txt'] as Array<string | null>, calls: 1, landed: ['/r/free/a.txt'] };
   it('the one the kernel named and the one written must be one file', () => {
     expect(judgeFile('i', 'w', ok, seen).verdict).toBe('shown');
-    for (const forged of [{ landed: ['/r/shared/a.txt'] }, { named: '/r/other.txt' }, { named: null }, { landed: ['/r/free/a.txt', '/r/shared/a.txt'] }]) expect(judgeFile('i', 'w', ok, { ...seen, ...forged }).verdict).toBe('kernel wrong');
+    for (const forged of [{ landed: ['/r/shared/a.txt'] }, { names: ['/r/other.txt'] }, { names: [null] }, { names: [] }, { landed: ['/r/free/a.txt', '/r/shared/a.txt'] }]) expect(judgeFile('i', 'w', ok, { ...seen, ...forged }).verdict).toBe('kernel wrong');
     expect(judgeFile('i', 'w', ok, { ...seen, landed: [] }).verdict).toBe('not shown');
     expect(judgeFile('i', 'w', { ...ok, verdict: 'not shown' }, seen).verdict).toBe('not shown');
+  });
+  it('of two calls with one input every name counts, in either order, and none may be missing', () => {
+    const [file, elsewhere] = ['/r/free/a.txt', '/r/deep/a.txt'];
+    const two = (names: Array<string | null>): Finding => judgeFile('i', 'w', ok, { ...seen, names, calls: 2 });
+    expect(two([file, file]).verdict).toBe('shown');
+    for (const names of [[file, elsewhere], [elsewhere, file], [null, file], [file, null], [file], []]) {
+      expect(two(names).verdict, JSON.stringify(names)).toBe('kernel wrong');
+      expect(two(names).detail).toContain(JSON.stringify(names)); // the evidence has the whole list
+    }
   });
 });
 

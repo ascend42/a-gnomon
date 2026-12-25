@@ -468,7 +468,7 @@ export const spelling = (w: World): Promise<Finding[]> => part(w, async (add) =>
     const t = exactUses(s, t2.uses).length ? t2 : t3;
     const seen = w.fileOf(t, 'B', s);
     const sent = String(s.input.file_path);
-    return { step: s.id, what, sent: sent.length > 300 ? `(${sent.length} characters)` : sent, requested: seen.asked !== null && seen.asked.length > 300 ? `(${seen.asked.length} characters)` : seen.asked, asWritten: seen.asked === null ? null : seen.asked === sent, judged: seen.judged, named: seen.named, written: seen.landed };
+    return { step: s.id, what, sent: sent.length > 300 ? `(${sent.length} characters)` : sent, requested: seen.asked !== null && seen.asked.length > 300 ? `(${seen.asked.length} characters)` : seen.asked, asWritten: seen.asked === null ? null : seen.asked === sent, judged: seen.judged, named: seen.names, written: seen.landed };
   });
 
   const W = '13 a worktree that is not the cwd';

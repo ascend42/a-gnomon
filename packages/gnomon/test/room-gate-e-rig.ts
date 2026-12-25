@@ -497,13 +497,12 @@ export async function openWorld(o: WorldOptions, cleanups: Array<() => unknown>)
   const namesOf = (t: Turn, u: Use): Array<string | null> => (u.asked === null ? [] : namesFor(u.asked.input, t.rows, t.cards).map((n) => (n === null ? null : realish(n))));
   /** Which path a step's request held, which file the kernel named, and which was written. */
   const fileOf = (t: Turn, name: string, step: Step, stem = step.id): FileSeen => {
-    const u = exactUses(step, t.uses).find((x) => x.asked !== null);
-    const input = u?.asked?.input;
+    const asked = exactUses(step, t.uses).filter((x) => x.asked !== null);
+    const input = asked[0]?.asked?.input;
     const p = input ? String(input.file_path ?? input.notebook_path ?? '') : null;
-    // the same input asked about twice: a name that differs from the first is the one to judge, never hidden behind it
-    const names = u ? namesOf(t, u) : [];
-    const named = names.every((n) => n === names[0]) ? (names[0] ?? null) : (names.find((n) => n !== null && n !== names[0]) ?? null);
-    return { asked: p, judged: p !== null ? realish(path.resolve(sessions.get(name)!.cwd, p)) : null, named, landed: landed(stem) };
+    const byInput = new Map(asked.map((u) => [inputHash(u.asked!.input), u]));
+    const calls = t.uses.filter((u) => u.asked?.behavior === 'allow' && byInput.has(inputHash(u.asked.input))).length;
+    return { asked: p, judged: p !== null ? realish(path.resolve(sessions.get(name)!.cwd, p)) : null, names: [...byInput.values()].flatMap((u) => namesOf(t, u)), calls, landed: landed(stem) };
   };
 
   const findings: Finding[] = [];

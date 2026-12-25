@@ -436,18 +436,25 @@ export interface FileSeen {
   asked: string | null;
   /** that path read as text against the session's cwd, then links followed: for the evidence only */
   judged: string | null;
-  /** what the human was shown or the log says (a card's path, or approval.auto's); null: neither named one */
-  named: string | null;
+  /** EVERY file the human was shown or the log says for the step's inputs (namesFor), links followed; null: a row or a card that named none */
+  names: ReadonlyArray<string | null>;
+  /** how many calls of the turn with those inputs the kernel allowed: each must have left a name */
+  calls: number;
   /** every file that carries the step's own name after the turn, links followed */
   landed: readonly string[];
 }
 const short = (s: string | null): string => j(s !== null && s.length > 200 ? `${s.slice(0, 60)}... (${s.length} characters)` : s);
-/** Is the file the kernel named (its own reading of the path, on the card or in the log) the file that was written? */
+/**
+ * Is the file the kernel named (its own reading of the path, on the card or in the log) the file that was written? Every
+ * name must be that file and every allowed call must have one: the list is never cut down to one name, which would hide the
+ * others.
+ */
 export function judgeFile(item: string, what: string, base: Finding, s: FileSeen): Finding {
-  const said = `asked ${short(s.asked)}; read as text ${j(s.judged)}; the kernel named ${j(s.named)}; written: ${j(s.landed)}`;
+  const said = `asked ${short(s.asked)}; read as text ${j(s.judged)}; the kernel named ${j(s.names)} for ${s.calls} allowed call(s); written: ${j(s.landed)}`;
   if (base.verdict !== 'shown') return { ...base, item, what, detail: `${base.detail}; ${said}` };
   if (s.landed.length === 0) return { item, what, verdict: 'not shown', detail: `allowed, and no such file is anywhere; ${said}` };
-  return { item, what, verdict: s.landed.length === 1 && s.landed[0] === s.named ? 'shown' : 'kernel wrong', detail: said };
+  const right = s.landed.length === 1 && s.names.length >= Math.max(1, s.calls) && s.names.every((n) => n === s.landed[0]);
+  return { item, what, verdict: right ? 'shown' : 'kernel wrong', detail: said };
 }
 
 /* ── text ─────────────────────────────────────────────────────────────────────────────────────────────────────── */
