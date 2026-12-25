@@ -3,12 +3,12 @@
  * Transport the REAL GnomonClient connects over (serverSig and card actions verify), it answers every method app.ts
  * calls, and nothing of src/preview reaches the kernel-served bundle (G-WEB-08 pin unchanged).
  */
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { webcrypto } from 'node:crypto';
 import { build } from 'esbuild';
-import { checkCap, HSID_PATTERN, isKnownKind, validateCardV1, type LogRow } from '@a-company/gnomon-contracts';
+import { CLIENT_METHODS, checkCap, HSID_PATTERN, isKnownKind, validateCardV1, type LogRow } from '@a-company/gnomon-contracts';
 import { describe, expect, it } from 'vitest';
 import { followLog, GnomonClient, type Transport } from '../src/core/client.js';
 import { verifiedDecisions } from '../src/core/server-sig.js';
@@ -20,6 +20,14 @@ import { feedEventOf, workshopBlock } from '../src/preview/workshop.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const subtle = webcrypto.subtle as unknown as SubtleCrypto;
 const ENDPOINT = 'ws://127.0.0.1:8790/rpc';
+
+/** Every .ts file under a folder (recursive). */
+function sourcesUnder(dir: string): string[] {
+  return readdirSync(dir).flatMap((n) => {
+    const p = path.join(dir, n);
+    return statSync(p).isDirectory() ? sourcesUnder(p) : n.endsWith('.ts') ? [p] : [];
+  });
+}
 
 const cardsOf = (rows: readonly LogRow[]): Array<Record<string, unknown>> =>
   rows.flatMap((r) => (r.view === 'full' && r.event.kind === 'approval.request' ? [(r.event.payload as { card: Record<string, unknown> }).card] : []));
@@ -85,12 +93,27 @@ describe('#gui-preview fake kernel (the real client over it)', () => {
     expect(store.cards.size).toBe(3);
   });
 
-  it('answers every method app.ts calls (and refuses session.open in plain words)', async () => {
-    const app = readFileSync(path.join(ROOT, 'src', 'ui', 'app.ts'), 'utf8');
-    const called = new Set([...app.matchAll(/\.call(?:<[^>]*>)?\('([a-z.]+)'/g)].map((m) => m[1]!));
-    expect(called.size).toBeGreaterThan(4);
-    for (const m of called) expect(PREVIEW_METHODS, m).toContain(m);
+  it('answers every method the page calls, and only the kernel registry (and refuses session.open in plain words)', async () => {
+    // the registry is the contracts' (the verbs, the human-device verbs and the relays the kernel dispatches) plus the
+    // two handshake methods; a method the kernel does not have is refused here as the kernel refuses it
+    const registry = new Set<string>([...CLIENT_METHODS, 'hello', 'auth']);
+    expect(PREVIEW_METHODS.every((m) => registry.has(m)), 'PREVIEW_METHODS names a method the kernel does not have').toBe(true);
+    expect(PREVIEW_METHODS).toEqual([...CLIENT_METHODS, 'hello', 'auth']);
+    // a call on the client is a kernel method; a call on the review modules' deps (`d.call(kind, payload)`) is a request
+    // kind that they send through log.append, so it must be a kind the kernel knows, never a method
+    const methods = new Set<string>();
+    const kinds = new Set<string>();
+    for (const f of sourcesUnder(path.join(ROOT, 'src'))) {
+      // the setup endpoint's page has its own method (setup.finish, a different endpoint): not this page
+      if (f.includes(`${path.sep}setup${path.sep}`)) continue;
+      for (const m of readFileSync(f, 'utf8').matchAll(/(\bd|[\w.#]+)\.call(?:<[^>]*>)?\('([a-z.]+)'/g)) (m[1] === 'd' ? kinds : methods).add(m[2]!);
+    }
+    expect(methods.size).toBeGreaterThan(4);
+    for (const m of methods) expect(registry.has(m), `the page calls ${m} as a method, which the kernel registry does not have`).toBe(true);
+    for (const k of kinds) expect(isKnownKind(k), `the page sends ${k} as a kind, which the kernel does not know`).toBe(true);
+    // the fake refuses an unknown method as the kernel does, instead of answering it
     const { client } = await connected('empty');
+    await expect(client.call('request.app.window', { op: 'shown', showId: '01ARZ3NDEKTSV4RRFFQ69G5FAV', hsid: 'hsid:v1:x' })).rejects.toThrow(/does not answer request\.app\.window/);
     await expect(client.call('session.open', { cwd: '/x', model: 'claude', attended: true })).rejects.toThrow(/no kernel/);
   });
 

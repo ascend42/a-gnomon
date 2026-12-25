@@ -28,7 +28,7 @@ import { BLOCK_SAFE_COMMANDS } from './commands.js';
 import { cardContentHash } from './card-hash.js';
 import { cardTextLines, FIELD_BODY_PREFIX, isCleanCardText, oneLinePerText, textNodeLines } from './card-lines.js';
 import { localHm, sheetClock } from './clock.js';
-import { ANSWER_CARD_LINE, APP_OPENED_CARD_LINE, cardNoteShown, type WindowMark } from './session-window.js';
+import { ANSWER_CARD_LINE, APP_OPENED_CARD_LINE, NON_APPROVING_DECISIONS, cardNoteShown, type WindowMark } from './session-window.js';
 import { OUTSIDE_CARD, outsideCardKeys, outsideRaised, rewindRefusedLines, type OutsideCardKey } from './outside.js';
 import { askComplete, askSubmitLabel, renderAskPicker } from './ask-card.js';
 import { repinFace, repinPresence } from './mcp-outside.js';
@@ -433,9 +433,9 @@ export interface CardView {
   appWindow?: WindowMark | null;
 }
 
-/** #session-window: the card an app-opened small window draws. Deny stays; every other decision and approving choice is off. */
+/** #session-window: the card an app-opened small window draws. The decisions that do not approve stay (deny, reject, stop: W3); every approving one and approving choice is off. */
 function appWindowView(v: CardView): CardView {
-  return { ...v, decisions: v.decisions.filter((d) => d === 'deny'), prefixOptions: null, editScopes: null, gitVerb: null, toolScope: null, voice: null, ask: null, askPicks: null, netRun: null };
+  return { ...v, decisions: v.decisions.filter((d) => NON_APPROVING_DECISIONS.includes(d)), prefixOptions: null, editScopes: null, gitVerb: null, toolScope: null, voice: null, ask: null, askPicks: null, netRun: null };
 }
 
 /** #session-window: the one key that brings up the main window on this card's session (it approves nothing). */
@@ -1448,7 +1448,7 @@ export function renderCard(ctx: RenderCtx, v0: CardView, block0: unknown): MiniE
   const loud = v.flags.includes('claim-mismatch');
   // S1 ink keys: the first non-deny decision is the filled primary key (.key.pri); never on a claim-mismatch card,
   // where Deny stays the default focus and nothing is filled
-  const pri = loud ? null : (keys.find((d) => d !== 'deny') ?? null);
+  const pri = loud || appHeld ? null : (keys.find((d) => d !== 'deny') ?? null); // A1: an app-opened window draws its Reject and Stop plain
   const scoped: 'command' | 'edit' | 'remote' | 'tool' | null = brokered ? (toolScope ? 'tool' : null) : v.prefixOptions?.length ? 'command' : v.editScopes?.length ? 'edit' : v.gitVerb?.verb === 'git.push' && v.gitVerb.slug ? 'remote' : null;
   const { title, body } = splitCardBlock(block, v.kind, loud);
   const quoted = !loud && !KERNEL_TITLED_KINDS.has(v.kind);

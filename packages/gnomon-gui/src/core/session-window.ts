@@ -254,6 +254,58 @@ export function sessionRecordFor(hsid: string, openedAt: number): SessionRecord 
   return { window: 'session', hsid, openedAt, openedByApp: true };
 }
 
+/**
+ * The label over the pinned cards. The count shows only in the small window (F12): the main window of a person with no
+ * app says the same words whatever the number of cards.
+ */
+export function pendingLabelOf(count: number, smallWindow: boolean): string {
+  return `Pending in this session${smallWindow && count > 1 ? ` · ${count}` : ''}`;
+}
+
+/**
+ * Whether a page may use the stale-tab BroadcastChannel of its origin (F7). The wrapper's web views share one data store,
+ * so every page of the origin hears it: the session window never takes part (no "attached", no "who", no reaction).
+ */
+export function staleChannelAllowed(sessionMode: boolean): boolean {
+  return !sessionMode;
+}
+
+/**
+ * Whether a card landing still holds (F13, A2): the person has not moved on. It stops when another session is shown, or
+ * when the person has typed since the press (typedSince). The focus alone does not stop it: the composer keeps the focus
+ * it had, its usual state.
+ */
+export function landingHolds(focusedNow: string | null, hsid: string, typedSince: boolean): boolean {
+  return focusedNow === hsid && !typedSince;
+}
+
+/**
+ * The answers of this page that are out (F4, W4). A card being answered is in use while any of them is out: each answer
+ * counts when it goes out and uncounts when it settles, so two in flight do not clear each other.
+ */
+export class AnswersInFlight {
+  #n = 0;
+  /** an answer goes out: busy after it */
+  begin(): boolean {
+    this.#n++;
+    return this.busy;
+  }
+  /** an answer settled: busy after it (never below none) */
+  end(): boolean {
+    this.#n = Math.max(0, this.#n - 1);
+    return this.busy;
+  }
+  get busy(): boolean {
+    return this.#n > 0;
+  }
+}
+
+/**
+ * The decisions that do not approve a card: the deny direction, which an app-opened window may send (the kernel's
+ * CLICK_DENY_DECISIONS, broker/classes.ts; W3). An app-opened card keeps these keys and drops the approving ones.
+ */
+export const NON_APPROVING_DECISIONS: readonly string[] = ['deny', 'reject', 'stop'];
+
 /** The gap (ms) after a counted press in which a second click of a double click is still refused (the OS double-click time). */
 export const DOUBLE_CLICK_MS = 500;
 

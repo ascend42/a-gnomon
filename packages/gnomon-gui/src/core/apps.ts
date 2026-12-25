@@ -143,6 +143,7 @@ export const APPS_WHY: Readonly<Record<string, string>> = Object.freeze({
   'helper-too-old': 'Update Gnomon to connect apps. Its helper is too old for this.',
   'no-root': 'Finish setting up Gnomon’s approval key first, then connect apps here.',
   'no-certificate': 'Gnomon can’t prove to other apps that it is Gnomon right now. Quit and reopen it, then try again.',
+  'not-listening': 'Gnomon can’t accept app connections right now. It keeps trying.',
   platform: 'Connecting apps works on a Mac only, for now.',
   unknown: 'Gnomon can’t connect apps right now. Quit and reopen it, then try again.',
 });

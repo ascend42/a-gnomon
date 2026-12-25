@@ -146,6 +146,8 @@ export class AppsPress {
   #spoken = false;
   /** closing to open again with another choice */
   #switching = false;
+  /** the names the open wait was asked for (F8): a change of its other choice reopens the wait with these */
+  #waitNames: string[] | null = null;
   /* the card */
   #cardId: string | null = null;
   #ready = false;
@@ -295,6 +297,8 @@ export class AppsPress {
     if (this.#open && !st.apps.some((a) => a.appId === this.#open)) this.#closeRow();
     this.cardChanged();
     this.#timers();
+    // F6: a read that ended with the link (or with the row closed) starts again now that the status says it may
+    this.wake();
   }
 
   #ended(st: AppsStatusView): void {
@@ -725,6 +729,7 @@ export class AppsPress {
     await this.#openWait(names, show);
   }
   async #openWait(names: string[], show: boolean): Promise<void> {
+    this.#waitNames = names;
     let failed: Ending | null = null;
     try {
       await this.#d.call('log.append', { kind: 'request.app.pair', payload: { op: 'open', names, show } });
@@ -770,7 +775,9 @@ export class AppsPress {
       return this.#d.repaint();
     }
     this.#was = null; // this end is the page's own: it is not said
-    await this.#openWait(next.names ? this.#allNames() : [], next.show);
+    // F8: a change of “Let it ask” keeps the names this wait was opened with (a limited “Connect again” stays limited)
+    const names = which === 'names' ? (on ? this.#allNames() : []) : (this.#waitNames ?? (next.names ? this.#allNames() : []));
+    await this.#openWait(names, next.show);
   }
   async #cancel(): Promise<void> {
     if (this.#pairing) return;
@@ -1021,7 +1028,10 @@ export class AppsPress {
       clearInterval(this.#tickT);
       this.#tickT = null;
     }
-    const every = pairing ? PAIR_POLL_MS : on && this.#d.sheetOpen() && this.#st!.apps.length ? IDLE_POLL_MS : null;
+    // A3: while Gnomon cannot accept connections (not-listening) an open Settings keeps asking, with or without apps, so the
+    // reason and Connect come back on their own; otherwise the idle poll runs only with apps listed
+    const notListening = this.#d.linked() && this.#st?.why === 'not-listening' && this.#d.sheetOpen();
+    const every = pairing ? PAIR_POLL_MS : (on && this.#d.sheetOpen() && this.#st!.apps.length) || notListening ? IDLE_POLL_MS : null;
     if (this.#pollT) clearTimeout(this.#pollT);
     this.#pollT = every === null ? null : setTimeout(() => void this.#refresh(), every);
   }

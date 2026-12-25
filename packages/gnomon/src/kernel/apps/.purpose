@@ -141,6 +141,7 @@ components:
     traps:
       - Opening pairing and any widening use appWindowMayWiden on the caller's facts (window-facts.ts) and nothing else; a development home's plain gui rule is not in this file.
       - request.app.notice{seen: revokes-damaged} answers {} and writes no row; it only ends the damaged mark (AppHost.noticeChecked). Any other seen value, or any other key, is bad-params. The window gate refuses it for a page an app opened (window-gate.ts WINDOW_REFUSED_KINDS), before this file is reached.
+      - status.apps.settings is the page's only source for a setting's value in force, so AppSettingsBook.scopes() carries each scope's values and caps, not only its rev. The daemon rig (test/app-daemon-fixtures.ts, apps()) holds every status it reads to the contract.
       - Two settings requests are serialised by the host: one plan and its appends finish before the next plan reads the book.
       - A settings row that cannot be written after earlier rows landed is refused ENGINE settings-write-failed with saved and partial: those rows stay in the log.
       - Closing a window needs no password and no window check: it only narrows.

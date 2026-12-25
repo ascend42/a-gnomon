@@ -4,6 +4,9 @@
  * a question says Answer it. Approving on draws the normal keys, with Open in Gnomon still first. The page never offers
  * a key the kernel refuses (app-window asks: deny and open-main, and the window's own answer).
  */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { renderCard, type MiniDoc, type MiniEl } from '../src/core/render.js';
 import { ANSWER_CARD_LINE, APP_OPENED_CARD_LINE } from '../src/core/session-window.js';
@@ -83,5 +86,39 @@ describe('a card the person opened in the main window is unchanged', () => {
   it('has the normal keys and no Open in Gnomon', () => {
     const el = render(view('permission', ['allow', 'always', 'deny'], null));
     expect(keysOf(el)).toEqual(['allow', 'always', 'deny']);
+  });
+});
+
+describe('W3: an app-opened card keeps every decision that does not approve (the kernel lets the window send them)', () => {
+  // the lists are read from the kernel's decision table, not named here: the deny direction (CLICK_DENY_DECISIONS) and each
+  // card kind's decisions (classes.ts); a decision the table adds later is then checked too
+  const kernel = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'gnomon', 'src', 'kernel', 'broker', 'classes.ts'), 'utf8');
+  const quoted = (s: string): string[] => [...s.matchAll(/'([^']+)'/g)].map((m) => m[1]!);
+  const deny = quoted(/CLICK_DENY_DECISIONS: readonly string\[\] = Object\.freeze\(\[([^\]]*)\]\)/.exec(kernel)![1]!);
+  const byKind = [...kernel.matchAll(/^ {2}'?([a-z][a-z-]*)'?: Object\.freeze\(\[([^\]]*)\]\),?$/gm)].map((m) => [m[1]!, quoted(m[2]!)] as const);
+
+  it('reads the deny direction and the kinds from the kernel table', () => {
+    expect(deny).toEqual(['deny', 'reject', 'stop']);
+    expect(byKind.length).toBeGreaterThan(10);
+  });
+
+  it('for every card kind: each deny-direction decision is drawn, and each approving decision is not', () => {
+    for (const [kind, decisions] of byKind) {
+      const keys = keysOf(render(view(kind, [...decisions], { openedByApp: true, appWindowApprove: false })));
+      for (const d of decisions.filter((x) => deny.includes(x))) expect(keys, `${kind} keeps ${d}`).toContain(d);
+      for (const d of decisions.filter((x) => !deny.includes(x))) expect(keys, `${kind} draws no ${d}`).not.toContain(d);
+    }
+  });
+});
+
+describe('A1: in an app-opened window with approving off, no decision key is the filled primary one (Reject and Stop are plain)', () => {
+  const primaryKeys = (el: FEl): string[] => el.all().filter((e) => e.attrs.has('data-decision') && e.className.split(/\s+/).includes('pri')).map((e) => e.attrs.get('data-decision')!);
+  it('a plan card, and a loop choice, draw no primary key when approving is off', () => {
+    for (const [kind, decisions] of [['plan', ['approve-plan', 'reject']], ['loop-choice', ['continue', 'stop']]] as const) {
+      expect(primaryKeys(render(view(kind, [...decisions], { openedByApp: true, appWindowApprove: false }))), kind).toEqual([]);
+    }
+  });
+  it('the positive control: with approving on the plan card keeps its primary key', () => {
+    expect(primaryKeys(render(view('plan', ['approve-plan', 'reject'], { openedByApp: true, appWindowApprove: true }))).length).toBeGreaterThan(0);
   });
 });

@@ -504,10 +504,12 @@ export interface AppsStatusRow {
   revokePending: boolean;
 }
 
-/** status.apps.settings: every stored scope with its rev (the descriptor's keys are exactly scope and rev). */
+/** status.apps.settings: every stored scope with its rev, its trusted values and its caps (absent when it has none). */
 export interface AppsSettingsStatusRow {
   scope: { kind: AppScopeKind; teamId?: string; identifier?: string; repoKey?: string };
   rev: number;
+  values: Record<string, unknown>;
+  caps?: Record<string, unknown>;
 }
 
 export interface AppsStatus {

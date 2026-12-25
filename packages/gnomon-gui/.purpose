@@ -1937,6 +1937,11 @@ components:
       skill.run{ran}). Tests: test/rule-ran-toast.test.ts too.
     tags: [gui, local, tools]
   gui:
+    client-early-notifications: >-
+      core/client.ts (F2): a notification that arrives before any listener is set (the page adds its handler after connect
+      resolves, and the kernel can send gui.show as the page authenticates) is kept, the newest NOTIFY_BUFFER_MAX (64),
+      and given to the first onNotification call. The hello features the page offers include `apps` (F14), so the
+      kernel sends status.apps. Test: test/gui.test.ts (F2, F14).
     loop-cards: >-
       8.0:loops (gnomon-loops.md §3.1, §3.3; build step 2): the generic card
       renderer shows the loop-trust and loop-choice kinds; core/render.ts
@@ -3989,9 +3994,25 @@ components:
         the notice; a refusal keeps the line with the short failure text, says it, and keeps focus on the key; success
         moves focus to the section heading. The preview
         stand-in answers it (apps-kernel.ts request.app.notice).
+      - >-
+        The page asks the kernel for the `apps` hello feature (client.ts GUI_FEATURES, F14): without it the kernel sends
+        no status.apps and the section is empty. A status reason the page has no line for falls back to the generic
+        line, so each kernel reason needs its line in APPS_WHY (not-listening: "Gnomon can’t accept app connections right
+        now. It keeps trying."). When Connect is not offered, the app rows and Disconnect stay live.
+      - >-
+        The open row reads again when the link returns: statusChanged calls wake() (F6). A change of "Let it ask" during a
+        wait reopens it with the names the wait was opened with (F8, #waitNames), not all of them.
+      - >-
+        The pairing card is drawn in Settings, where the wait was, as well as in the stack that Settings covers. It is
+        accepted in Settings with the sheet open: three presses, nothing to close. Then the app's row opens by itself.
+      - >-
+        In the real-page tests the raw rig window is a landing page too: close it before the Chrome window launches, or the
+        main-window show goes to the raw one (#mainConn prefers the app-bound landing page). The pairing card's first match
+        in the document is the covered copy in the stack; press the one in Settings (.ca-pair-at).
     checks:
       - test/connected-apps.test.ts
       - test/connected-apps-browser.test.ts (GNOMON_BROWSER_TESTS=1)
+      - ../gnomon/test/app-page-browser.test.ts (GNOMON_BROWSER_TESTS=1; the page in real Chrome over the real daemon)
       - test/preview.test.ts (the fixtures, and that the stand-in is not in the bundle)
 
   gui-session-window:
@@ -4017,7 +4038,7 @@ components:
       pointerdown, mousedown, mouseup, pointerup, click and keydown; a refused pointer press takes its mouse and click
       events with it) and mountSessionGate (the strip's text and state, Stop's and the composer's state, the held look
       through data-sw-live, swapped, raised, setConnected, setEnded, planShow with the window's own in-use facts,
-      cardsNow, the spoken opening line in the polite status region #toast-say). app.ts: enterSessionWindow,
+      answering (a card being answered is in use only while its request is out, F4), the spoken opening line in the polite status region #toast-say). app.ts: enterSessionWindow,
       paintSessionWindow, onGuiShow (validated, planShow, swap, then the answer shown or in-use with showId and hsid),
       openMainWindow (request.app.window op open-main with hsid only), windowRaised (the gnomonRaised hook), pressDecision (the session gate in
       session mode; in the main window the strip's gate until it is passed, then the R3 guard; the first counted click or
@@ -4049,11 +4070,33 @@ components:
       - >-
         Keys and buttons count only after a press and the wait (SessionPressGate.live). A key never wakes a held
         window, Enter included; Space on the strip wakes it through its click. A pointer click acts only when its
-        pointerdown counted; a second click of a double click never acts. Open in Gnomon is the one control live on
-        the first pointer press.
+        pointerdown counted. A second click of the double click that woke the window never acts; a double click on the
+        live window counts on text (F11: refused only inside DOUBLE_CLICK_MS of the waking press; a second click on a decision key is refused, so one answer goes out). Open in Gnomon is the one
+        control live on the first pointer press.
       - >-
-        ONE press path: installPressGate, one capture listener on the document. No control calls the gate itself, and
-        a refused pointer press stops its mousedown, mouseup and click before any control sees them.
+        ONE press path: installPressGate, one capture listener on the document. No control calls the gate itself. A
+        refused pointer press stops its mousedown, pointer-up and click, and stays refused until its click: a key down,
+        another press or a finger in between does not release it (F3). Only the click that ends it, or a counted mouse
+        press, clears it. Fail closed: a touch that is dragged off keeps its id until the next click.
+      - >-
+        Text the page dispatches into the composer is not typing (F10: input counts only when isTrusted). A reconnect
+        drops the approving mark (F5: the kernel unbound the window): from that reconnect Allow and Always are off until a
+        show says otherwise. While the link is down they stay, drawn as held, and go at the reconnect. A held key remembers the aria-disabled it had before the hold and gives it back on release (F9).
+      - >-
+        The stale-tab BroadcastChannel is the small window's to skip (F7): the wrapper's web views share one data store,
+        so every page of the origin hears it. staleChannelAllowed(sessionMode) (core/session-window.ts) gates staleChannel():
+        in session mode it returns null, so there is no "attached", no "who", and no reaction to another window's
+        reconnect.
+      - >-
+        An app-opened card keeps the decisions that do not approve (NON_APPROVING_DECISIONS: deny, reject, stop; the
+        kernel's CLICK_DENY_DECISIONS, W3) and drops the rest. The test reads the kernel's decision table
+        (session-window-cards.test.ts). A card being answered is counted in decide() (AnswersInFlight, F4/W4): an Enter in
+        a question counts too, and two answers in flight do not clear each other.
+      - >-
+        Open in Gnomon lands in the main window even with its composer focused: the landing (landOnCard) stops only when
+        the person types after the press (a trusted beforeinput sets landTyped; landingHolds), never because of where
+        the focus is, so the draft stays and the card takes the focus (B1, A2). Only the trusted input of the main
+        composer counts as typing (W2).
       - >-
         Strip, Stop, the card keys and the composer keep their size and place between states (colour, rule and the
         read-only flag only), so nothing moves on the first press.

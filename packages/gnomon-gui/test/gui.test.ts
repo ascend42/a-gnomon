@@ -9,9 +9,9 @@ import { generateKeyPairSync, sign, webcrypto } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { authServerPreimage, hex, sha256 } from '@a-company/gnomon-contracts';
+import { authServerPreimage, hex, RESERVED_HELLO_FEATURES, sha256 } from '@a-company/gnomon-contracts';
 import { describe, expect, it } from 'vitest';
-import { followLog, GnomonClient, GUI_FEATURES, gnomonPost, isCursorEpoch, PRESENCE_CALL_TIMEOUT_MS, PRESENCE_METHODS, refusalFromError, RpcError } from '../src/core/client.js';
+import { followLog, GnomonClient, GUI_FEATURES, gnomonPost, isCursorEpoch, NOTIFY_BUFFER_MAX, PRESENCE_CALL_TIMEOUT_MS, PRESENCE_METHODS, refusalFromError, RpcError } from '../src/core/client.js';
 import { applyPreset, BLOCK_SAFE_COMMANDS, BLOCK_UNSAFE_COMMANDS, filterCommands, GUI_COMMANDS, paletteEntries, parseLayout, PRESETS, resolveMotion, resolveTheme, serializeLayout, togglePane } from '../src/core/commands.js';
 import { applyCwdHint, clearCwdHint, cwdHintOf, CWD_DISPLAY_CAP, decidePin, hostSurface, parseLaunchFragment, parseSetupFragment } from '../src/core/launch.js';
 import { approveParamsOf, askDetailOf, askNote, prefixOptionsOf, shownPrefixWords, cardContentHash, cardFlags, flagsOf, renderBlock, renderCard, type MiniDoc, type MiniEl } from '../src/core/render.js';
@@ -840,6 +840,35 @@ describe('block buttons and the client (C6, I5)', () => {
     expect(seen).toEqual(['BAD_REQUEST:malformed-json']);
     await expect(c.call('status')).rejects.toMatchObject({ refusal: { code: 'TIMEOUT', reason: 'call-timeout' } });
   });
+  it('F14: the page asks the kernel for the apps feature, so the kernel sends status.apps (Connected apps is empty without it)', () => {
+    expect(GUI_FEATURES).toContain('apps');
+    expect(RESERVED_HELLO_FEATURES).toContain('apps');
+  });
+  it('F2: a notification that comes before the reply to a call (the kernel sends gui.show as the page authenticates) is kept, and reaches the listener the page adds after connect', async () => {
+    const sent: string[] = [];
+    const t = { send: (s: string) => void sent.push(s), close: () => undefined, onMessage: null as ((s: string) => void) | null, onClose: null as ((c: number) => void) | null };
+    const c = new GnomonClient(t, { callTimeoutMs: 5000 });
+    const auth = c.call('auth', { launchToken: 'x' });
+    const id = (JSON.parse(sent[0]!) as { id: number }).id;
+    t.onMessage!(JSON.stringify({ jsonrpc: '2.0', rpc: 'gnomon-rpc:v1', method: 'gui.show', params: { showId: '01ARZ3NDEKTSV4RRFFQ69G5FAV' } }));
+    t.onMessage!(JSON.stringify({ jsonrpc: '2.0', id, result: { guiToken: 'g', principal: 'p', connId: 'c' } }));
+    await auth;
+    const seen: Array<[string, unknown]> = [];
+    c.onNotification((m, p) => seen.push([m, p]));
+    expect(seen).toEqual([['gui.show', { showId: '01ARZ3NDEKTSV4RRFFQ69G5FAV' }]]);
+    // a listener that is there takes a notification at once: nothing is held back, nothing is delivered twice
+    t.onMessage!(JSON.stringify({ jsonrpc: '2.0', rpc: 'gnomon-rpc:v1', method: 'gui.open', params: { hsid: 'hsid:v1:x' } }));
+    expect(seen.map((x) => x[0])).toEqual(['gui.show', 'gui.open']);
+  });
+  it('F2: the buffer before a listener is bounded: the oldest notifications past the bound are dropped, and the newest kept', async () => {
+    const t = { send: () => undefined, close: () => undefined, onMessage: null as ((s: string) => void) | null, onClose: null as ((c: number) => void) | null };
+    const c = new GnomonClient(t, { callTimeoutMs: 5000 });
+    const total = NOTIFY_BUFFER_MAX + 5;
+    for (let i = 0; i < total; i++) t.onMessage!(JSON.stringify({ jsonrpc: '2.0', rpc: 'gnomon-rpc:v1', method: 'gui.resume', params: { n: i } }));
+    const seen: number[] = [];
+    c.onNotification((_m, p) => seen.push((p as { n: number }).n));
+    expect(seen).toEqual(Array.from({ length: NOTIFY_BUFFER_MAX }, (_, i) => i + total - NOTIFY_BUFFER_MAX));
+  });
   it('an approve outlives the plain call timeout (a presence prompt: the person may still be typing their PIN)', async () => {
     const t = { send: () => undefined, close: () => undefined, onMessage: null as ((s: string) => void) | null, onClose: null as ((c: number) => void) | null };
     const c = new GnomonClient(t, { callTimeoutMs: 30 });
@@ -1036,7 +1065,7 @@ describe('#gui log.read cursor (journal.cursor)', () => {
   const epoch = () => new RpcError({ code: 'BAD_REQUEST', reason: 'cursor-epoch', message: 'the cursor names another log', next: [], data: { reason: 'cursor-epoch' } });
 
   it('the hello offers journal.cursor', () => {
-    expect(GUI_FEATURES).toEqual(['journal.cursor', 'session.resume', 'prefs', 'rooms']); // prefs: #config-prefs (the auth result carries this device's preferences)
+    expect(GUI_FEATURES).toEqual(['journal.cursor', 'session.resume', 'prefs', 'rooms', 'apps']); // prefs: #config-prefs (the auth result carries this device's preferences); apps: F14, status.apps
   });
 
   it('every resume sends the {logId, seq} cursor, never a bare seq', async () => {

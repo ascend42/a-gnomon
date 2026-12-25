@@ -63,7 +63,8 @@ const FACTS = `(() => {
 })()`;
 
 /** The requests the page sent to the fake kernel, in order (method, and its op, decision or showId). */
-const SENT = `gnomonPreviewSW.kernel().sent.map((m) => m.method + (m.params.op ? ':' + m.params.op : '') + (m.params.decision ? ':' + m.params.decision : '') + (m.params.showId ? ':' + m.params.showId : ''))`;
+// a small window's answer travels as log.append of kind request.app.window (the kernel has no such method): read as that request
+const SENT = `gnomonPreviewSW.kernel().sent.map((m) => { const w = m.method === 'log.append' && m.params.kind === 'request.app.window'; const p = w ? m.params.payload : m.params; return (w ? 'request.app.window' : m.method) + (p.op ? ':' + p.op : '') + (p.decision ? ':' + p.decision : '') + (p.showId ? ':' + p.showId : ''); })`;
 
 describe.runIf(ASKED)('the small session window in Chrome', () => {
   let p: { url: string; close: () => Promise<void> };

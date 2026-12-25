@@ -12,7 +12,7 @@ import { appsStatusOf, APPS_WHY, appViewOf, GROUPS, pairFactsOf, settingKeysWith
 import { RpcError } from '../src/core/client.js';
 import { displayText, type MiniDoc, type MiniEl } from '../src/core/render.js';
 import { appsEl, appsForSettings, appsRepoEls, BUSY_COPY, NOTICE_COPY, NOTICE_SEEN_COPY, pairCardEl } from '../src/ui/apps-panel.js';
-import { AppsPress, CARD_ARM_MS, VIEW_EVERY_MS, type HeldCard } from '../src/ui/apps-press.js';
+import { AppsPress, CARD_ARM_MS, IDLE_POLL_MS, VIEW_EVERY_MS, type HeldCard } from '../src/ui/apps-press.js';
 import { appsKey, sectionEl } from '../src/ui/settings-sheet.js';
 import { EXAMPLE_ID, EXAMPLE_REPOS, EXAMPLE_SESSIONS, EXAMPLE_TEAM, fakeApp, FakeApps, repoKeyOf, type AppsScenario, type FakeScope } from '../src/preview/apps-kernel.js';
 
@@ -1079,5 +1079,66 @@ describe('F6 and the notice: a status line is said once, when it appears, and is
     await read(x, { notice: 'bogus' });
     expect(x.root().text()).not.toContain(NOTICE_COPY);
     expect(x.said.filter((t) => t === NOTICE_COPY)).toHaveLength(0);
+  });
+});
+
+describe('F6, F8: the live list resumes after a link drop; a wait keeps the names it was opened with', () => {
+  it('F6: a read stopped by a link drop starts again when the link returns (statusChanged wakes the open row)', async () => {
+    const x = await started({ ...BASE, apps: [tide] });
+    x.tap('open', tide.appId);
+    await x.flush();
+    const before = x.asked('request.app.view');
+    x.linked = false;
+    x.press.statusChanged();
+    await vi.advanceTimersByTimeAsync(120_000); // the read loop runs out while the link is down: it has no timer left
+    x.linked = true;
+    x.press.statusChanged();
+    await x.flush();
+    expect(x.asked('request.app.view')).toBeGreaterThan(before);
+  });
+
+  it('F8: “Let it ask” changed during a wait opened with some names reopens it with those names, not all of them', async () => {
+    const x = await started({ ...BASE, apps: [fakeApp(EXAMPLE_ID, { names: ['project'], scopes: ['view'] })] });
+    x.tap('open', tide.appId);
+    await x.flush();
+    x.tap('again', `${tide.appId}|show`);
+    await x.flush();
+    expect(x.k.asked.at(-1)!.payload).toEqual({ op: 'open', names: ['project'], show: true });
+    x.tap('wait-show', 'off');
+    await x.flush();
+    expect(x.k.asked.at(-1)!.payload).toEqual({ op: 'open', names: ['project'], show: false });
+  });
+});
+
+describe('not-listening: Gnomon cannot open the door for apps right now', () => {
+  it('a plain line says it keeps trying, Connect is not offered, and a connected app can still be disconnected', async () => {
+    const x: Page = page({ ...BASE, apps: [tide] }, { status: () => ({ apps: { ...x.k.status(), available: { available: false, why: 'not-listening' } } }) });
+    x.press.sheetOpened();
+    await x.flush();
+    expect(x.text()).toContain('Gnomon can’t accept app connections right now. It keeps trying.');
+    expect(x.text()).not.toContain('Quit and reopen');
+    expect(x.find('connect')).toBeUndefined();
+    const cut = x.find('revoke', tide.appId);
+    expect(cut).toBeDefined();
+    expect(cut!.at('aria-disabled')).not.toBe('true');
+  });
+});
+
+describe('A3: while Gnomon cannot accept app connections, an open Settings keeps asking; the reason clears and Connect returns within one poll', () => {
+  it.each([
+    ['with apps', { ...BASE, apps: [tide] }],
+    ['without apps', { ...BASE, apps: [] }],
+  ] as const)('%s: the reason clears and Connect comes back after one poll', async (_name, s) => {
+    let available: Record<string, unknown> = { available: false, why: 'not-listening' };
+    const x: Page = page(s, { status: () => ({ apps: { ...x.k.status(), available } }) });
+    x.press.sheetOpened();
+    await x.flush();
+    expect(x.text()).toContain('It keeps trying.');
+    expect(x.find('connect')).toBeUndefined();
+    available = { available: true };
+    await vi.advanceTimersByTimeAsync(IDLE_POLL_MS + 1);
+    await x.flush();
+    expect(x.text()).not.toContain('It keeps trying.');
+    expect(x.find('connect')).toBeDefined();
   });
 });

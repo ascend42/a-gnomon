@@ -16,7 +16,7 @@
  * stamp is counted as the kernel counts it, the row is stamped and appended, and comes back on the followed log). `session.open` is refused in plain words. NOT part of the
  * kernel-served bundle (test/preview.test.ts).
  */
-import { checkCap } from '@a-company/gnomon-contracts';
+import { CLIENT_METHODS, checkCap } from '@a-company/gnomon-contracts';
 import { workshopBlock } from './workshop.js';
 import { CLIENT_API_ID, authServerPreimage, utf8, type HelloResult, type LogRow } from '@a-company/gnomon-contracts';
 import { GUI_FEATURES, RPC, type Transport } from '../core/client.js';
@@ -29,8 +29,12 @@ import { PARADIGM_CONTEXT_MOD, PARADIGM_CONTEXT_VIEW, paradigmContextView } from
 /** A marker the bundle-exclusion test looks for in the embedded bundle (it must never be there). */
 export const PREVIEW_MARKER = 'gnomon-preview:fake-kernel:v1';
 
-/** Every method the preview kernel answers (test/preview.test.ts checks app.ts calls nothing else). */
-export const PREVIEW_METHODS: readonly string[] = Object.freeze(['hello', 'auth', 'status', 'log.read', 'approve', 'log.append', 'session.send', 'session.open', 'session.stop', 'mod.view', 'mod.command', 'request.app.window']);
+/**
+ * Every method the preview kernel knows: the kernel's registry (the contracts' CLIENT_METHODS, the same list the kernel
+ * dispatches) and the two handshake methods. A method the switch below does not answer is refused as unknown in plain
+ * words, so no page call can reach a method the kernel would refuse (test/preview.test.ts).
+ */
+export const PREVIEW_METHODS: readonly string[] = Object.freeze([...CLIENT_METHODS, 'hello', 'auth']);
 
 export interface PreviewKey {
   subtle: SubtleCrypto;
@@ -390,9 +394,6 @@ export class FakeKernel implements Transport {
       case 'session.send':
         // founder report 2026-10-23: a shot may refuse the send the way the kernel refuses an unverified voice draft (__vxPreview.send)
         if (previewVoice().send) throw previewVoice().send!;
-        return { ok: true };
-      case 'request.app.window':
-        // #gui-session-window: the small window's answer to a show, or its open-main (recorded in `sent`)
         return { ok: true };
       case 'mod.view': {
         if (this.#paradigm && p.name === PARADIGM_CONTEXT_MOD && p.viewId === PARADIGM_CONTEXT_VIEW) return paradigmContextView(this.#paradigm, p);

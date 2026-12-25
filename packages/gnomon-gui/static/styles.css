@@ -2650,8 +2650,8 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .session-mode .sw-win-strip, .session-mode .card-title, .session-mode .lt-presence, .session-mode .card-project { min-width: 0; max-width: 100%; box-sizing: border-box; }
 .session-mode .card-title, .session-mode .lt-presence, .session-mode .card-project { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; unicode-bidi: isolate; }
 .session-mode [aria-disabled="true"]:not(.sw-win-strip) { cursor: default; }
-/* the card Open in Gnomon landed on has the design's ring, not the browser's (F8) */
-.card:focus-visible { outline: 2px solid var(--key-edge); outline-offset: 2px; }
+/* the card Open in Gnomon landed on has the design's ring, not the browser's (F8), after a click as well as a key (A4) */
+.card:focus-visible, .card[data-landed]:focus { outline: 2px solid var(--key-edge); outline-offset: 2px; }
 
 /* #gui-connected-apps (connected-apps-screens-2026-12-25): Settings › Connected apps and the pairing card. Its one device is
    the board rail's graduated edge laid flat: under the code, and as the time left. No hue but the warning ink. */

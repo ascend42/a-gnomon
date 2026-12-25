@@ -298,13 +298,13 @@ describe('status.apps (the design shape)', () => {
       available: { available: true },
       pairing: null,
       grants: b,
-      settings: { scopes: () => [{ scope: { kind: 'all' }, rev: 2 }] },
+      settings: { scopes: () => [{ scope: { kind: 'all' }, rev: 2, values: { pace: 400 } }] },
       connected: new Set([APP_A]),
       now: T0,
     });
     expect(s.available).toEqual({ available: true });
     expect(s.pairing).toBeNull();
-    expect(s.settings).toEqual([{ scope: { kind: 'all' }, rev: 2 }]);
+    expect(s.settings).toEqual([{ scope: { kind: 'all' }, rev: 2, values: { pace: 400 } }]);
     expect(s.apps).toHaveLength(1);
     const a = s.apps[0]!;
     expect(Object.keys(a).sort()).toEqual(['appId', 'binding', 'connected', 'lastRefused', 'lastSeenAt', 'names', 'pairedAt', 'revokePending', 'scopes', 'until'].sort());

@@ -99,7 +99,7 @@ describe.skipIf(!SANDBOX_OK)('app link on the real daemon: settings', () => {
     // the one that lost reads the rev again and lands on top: both values stand
     expect((await r.settings(a.ok ? browser : main, ALL, a.ok ? { sessionsMax: 16 } : { names: [] })).error).toBeNull();
     expect(r.rows('app.settings').at(-1)!.payload).toMatchObject({ rev: 2, values: { names: [], sessionsMax: 16 } });
-    expect((await main.apps()).settings).toMatchObject([{ scope: ALL, rev: 2 }]);
+    expect((await main.apps()).settings).toMatchObject([{ scope: ALL, rev: 2, values: { names: [], sessionsMax: 16 } }]);
   });
 
   it('the settings are kept over a restart', async () => {
@@ -109,7 +109,7 @@ describe.skipIf(!SANDBOX_OK)('app link on the real daemon: settings', () => {
     expect((await r.settings(main, ALL, { connect: 'off' })).error).toBeNull();
     await r.restart();
     main = await r.mainWindow();
-    expect((await main.apps()).settings).toMatchObject([{ scope: ALL, rev: 1 }]);
+    expect((await main.apps()).settings).toEqual([{ scope: ALL, rev: 1, values: { connect: 'off' } }]);
     expect(await r.refusedConnect(app)).toBe('bye paused');
   });
 });

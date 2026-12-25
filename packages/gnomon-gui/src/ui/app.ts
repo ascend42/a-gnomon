@@ -29,7 +29,7 @@ import { clearRestarting, markRestarting, noteResume, peekResumeKey, restarting,
 import { applyPreset, BLOCK_SAFE_COMMANDS, filterCommands, paletteEntries, placeWorkshop, resolveMotion, resolveTheme, togglePane, type Command, type Layout, type ThemeChoice, type WorkshopPlace } from '../core/commands.js';
 import { parseStaleMsg, STALE_CHANNEL, staleView, watchStale, type StaleState } from '../core/stale.js';
 import { applyCwdHint, clearCwdHint, cwdHintOf, decidePin, displayPath, type CwdHint, type CwdHintTarget, hostSurface, type LaunchLook, parseLaunchFragment, PIN_KEY } from '../core/launch.js';
-import { DEFAULT_SHOW_WAIT_MS, epochOfPerf, mainRaiseGuard, planShow, readSessionRecord, sessionRecordFor, SESSION_RECORD_KEY, showWaitOf } from '../core/session-window.js';
+import { AnswersInFlight, DEFAULT_SHOW_WAIT_MS, SESSION_RECORD_KEY, epochOfPerf, landingHolds, mainRaiseGuard, pendingLabelOf, planShow, readSessionRecord, sessionRecordFor, showWaitOf, staleChannelAllowed } from '../core/session-window.js';
 import { appsStatusOf, sharedValue } from '../core/apps.js';
 import { parseGuiOpen, parseGuiShow, showAnswer, type GuiShow } from '../core/session-show.js';
 import { HELD_KEYS, installPressGate, markHeld, mountSessionGate, pressCountOf, type PressKind, type SessionGate, type SessionSwap } from './session-window.js';
@@ -1941,7 +1941,7 @@ async function paintStack(arrived: Set<string> = new Set()): Promise<void> {
   clear(pinned);
   const mine = focused ? store.stack(focusRepo).filter((c) => c.hsid === focused) : [];
   // S2.6: the pinned cards carry their label (only when there are any)
-  if (mine.length) pinned.appendChild(h(doc, 'span', { class: 'lbl' }, `Pending in this session${mine.length > 1 ? ` · ${mine.length}` : ''}`) as unknown as Node);
+  if (mine.length) pinned.appendChild(h(doc, 'span', { class: 'lbl' }, pendingLabelOf(mine.length, swin !== null)) as unknown as Node); // F12: the count is the small window's
   // S4: a pinned card settles at one of four preset tilts (classes, never inline style), picked by its cardId
   for (const c of mine) {
     const el = mk(c, 'pinned');
@@ -1949,11 +1949,6 @@ async function paintStack(arrived: Set<string> = new Set()): Promise<void> {
     for (const ch of c.cardId) x = (x + ch.charCodeAt(0)) % 997; // a tilt pick, not a hue: hues come from projectHue
     el.classList.add(['r-a', 'r-b', 'r-c', 'r-d'][x % 4]!);
     pinned.appendChild(el);
-  }
-  swin?.cardsNow(mine.length); // #session-window: a card being answered holds the window until the list changes
-  if (cards.length !== lastStackCount) {
-    mainCardPressed = false; // the list changed: the answered card is gone (or the list moved on)
-    lastStackCount = cards.length;
   }
   swin?.paint();
   paintArmed(); // a: an app-raised main window holds its approving keys until the wait ends
@@ -2289,6 +2284,12 @@ function askFocusOf(): (() => void) | null {
   };
 }
 
+/** F4 (W4): a card being answered is in use while any answer of this page is out, in both windows. */
+const answersOut = new AnswersInFlight();
+function markAnswering(busy: boolean): void {
+  mainCardPressed = busy;
+  swin?.answering(busy);
+}
 async function decide(cardId: string, decision: string, cardEl?: HTMLElement | null, keyEl?: HTMLElement | null): Promise<void> {
   if (!client) return;
   // #gui-session-window (R3): after an app's show or open-main raised this window, no approval counts until the wait has passed
@@ -2318,6 +2319,7 @@ async function decide(cardId: string, decision: string, cardEl?: HTMLElement | n
   const c0 = store.cards.get(cardId);
   const upgrade = decision === 'accept' && !!c0 && upgradeBannerOf([{ cardId, kind: c0.kind, card: c0.card as Record<string, unknown> }]) !== null;
   if (upgrade) markRestarting(sessionStorage, cardId);
+  markAnswering(answersOut.begin()); // F4 (W4): counted here, so every route into decide (a key, an Enter in a question) counts
   try {
     await client.call('approve', approveParamsOf(cardId, decision, note, keyEl ? { ...(keyEl.dataset.scope !== undefined ? { scope: keyEl.dataset.scope } : {}), ...(keyEl.dataset.prefix !== undefined ? { prefix: keyEl.dataset.prefix } : {}) } : null));
     refusals.delete(cardId);
@@ -2375,6 +2377,8 @@ async function decide(cardId: string, decision: string, cardEl?: HTMLElement | n
     if (upgrade && !(err instanceof RpcError && err.refusal.code === 'DELIVERY_UNKNOWN')) clearRestarting(sessionStorage);
     // approve needs the approvals key + presence (#identity M1.3): the refusal is shown as the kernel gave it
     if (err instanceof RpcError) refusals.set(cardId, err.refusal);
+  } finally {
+    markAnswering(answersOut.end());
   }
   void paintStack();
 }
@@ -3046,7 +3050,8 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
   // board header-5b: the link is quiet when well (a filled dot; its word only for screen readers); who and which
   // connection are in its title=, the Gnomon menu's who line and Settings → About (Kernel connection)
   setLink('connected', { principal: out.session.principal, connId: out.session.connId });
-  swin?.setConnected(true); // #session-window: a reconnect holds the small window again
+  swin?.setConnected(true); // #session-window: a reconnect holds the small window again, and its approving keys are off (F5)
+  if (swin) void paintStack();
   c.onNotification((method, params) => {
     // Aegis N1: only the LIVE socket feeds the page (no row into the stores, no follow restarted over an old socket)
     if (client !== c) return;
@@ -3134,7 +3139,13 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
 let staleStop = false;
 const reconnectBtn = (): HTMLElement => document.getElementById('reconnect-btn')!;
 let staleCh: BroadcastChannel | null | undefined;
+/**
+ * The stale-tab channel of this origin. The wrapper's web views share one data store, so every page of the origin hears
+ * it. The small session window never takes part (F7): it does not say "attached", answer "who", or react to a window that
+ * reconnected, so a reconnect in Gnomon's own window cannot take away the small window's Reconnect key.
+ */
 function staleChannel(): BroadcastChannel | null {
+  if (!staleChannelAllowed(swin !== null)) return null;
   if (staleCh === undefined) {
     staleCh = typeof BroadcastChannel === 'function' ? new BroadcastChannel(STALE_CHANNEL) : null;
     staleCh?.addEventListener('message', (e) => {
@@ -5784,7 +5795,7 @@ function onCardPress(e: Event): void {
   const fr = t.closest('[data-file-review]') as HTMLElement | null;
   if (fr && e.isTrusted) return void openFileReview(fr.dataset.fileReview || focused);
   if (b && e.isTrusted) {
-    mainCardPressed = true; // a card being answered is in use (the in-use facts of a show)
+    // a card being answered is in use while its request is out (decide counts it): see markAnswering
     void decide(b.dataset.cardId!, b.dataset.decision!, b.closest('[data-card-id].card') as HTMLElement | null, b);
   }
   const k = t.closest('[data-command]') as HTMLElement | null;
@@ -6319,8 +6330,13 @@ function wire(): void {
       $<HTMLFormElement>('composer').requestSubmit();
     }
   });
-  $('composer-text').addEventListener('input', () => {
-    mainTyping = true; // the in-use facts of a show: typing in the composer
+  // W2: only what the person types counts (the page's own input events do not): the in-use facts of a show
+  // A2: the person typed since the press: a card landing (landOnCard) stops, and the focus stays where they put it
+  document.addEventListener('beforeinput', (e) => {
+    if (e.isTrusted) landTyped = true;
+  }, { capture: true });
+  $('composer-text').addEventListener('input', (e) => {
+    if (e.isTrusted) mainTyping = true;
   });
   $('composer-text').addEventListener('blur', () => {
     mainTyping = false;
@@ -6676,7 +6692,7 @@ function onGuiShow(c: GnomonClient, params: unknown): void {
     sessionStorage.setItem(SESSION_RECORD_KEY, JSON.stringify(sessionRecordFor(s.hsid, s.openedAt)));
     void paintStack();
   }
-  void c.call('request.app.window', showAnswer(plan.answer, s.showId, s.hsid)).catch(() => undefined);
+  void c.call('log.append', { kind: 'request.app.window', payload: showAnswer(plan.answer, s.showId, s.hsid) }).catch(() => undefined);
 }
 
 /**
@@ -6697,13 +6713,13 @@ function showMainWindow(c: GnomonClient, s: GuiShow): void {
     paintArmed();
     showMainStrip(s);
   }
-  void c.call('request.app.window', showAnswer(plan.answer, s.showId, s.hsid)).catch(() => undefined);
+  void c.call('log.append', { kind: 'request.app.window', payload: showAnswer(plan.answer, s.showId, s.hsid) }).catch(() => undefined);
 }
 
 /** Open in Gnomon: the main window comes up on the small window's session (no showId: a request, not an answer). */
 function openMainWindow(cardId: string | null = null): void {
   if (!swin || !client) return;
-  void client.call('request.app.window', { op: 'open-main', hsid: swin.hsid, ...(cardId ? { cardId } : {}) }).catch(() => undefined);
+  void client.call('log.append', { kind: 'request.app.window', payload: { op: 'open-main', hsid: swin.hsid, ...(cardId ? { cardId } : {}) } }).catch(() => undefined);
 }
 
 /**
@@ -6724,15 +6740,21 @@ function onGuiOpen(params: unknown): void {
   focus(o.hsid);
   mainRaiseGuard.arm(Date.now(), showWaitNow());
   paintArmed();
-  if (o.cardId && !settings.isOpen()) landOnCard(o.cardId, 40);
+  landTyped = false; // A2: typing counts from this press on
+  if (o.cardId && !settings.isOpen()) landOnCard(o.cardId, 40, o.hsid);
 }
-function landOnCard(cardId: string, tries: number): void {
+/** A2: a trusted edit (beforeinput) since the last press: the landing of that press stops (landingHolds). */
+let landTyped = false;
+function landOnCard(cardId: string, tries: number, hsid: string): void {
+  // F13 (A2): the landing stops once the person has moved on: another session is shown, or they typed since the press
+  if (!landingHolds(focused, hsid, landTyped)) return;
   const card = document.querySelector<HTMLElement>(`#pinned [data-card-id="${CSS.escape(cardId)}"]`);
   if (!card) {
-    if (tries > 0) setTimeout(() => landOnCard(cardId, tries - 1), 25); // the session's cards paint after the focus
+    if (tries > 0) setTimeout(() => landOnCard(cardId, tries - 1, hsid), 25); // the session's cards paint after the focus
     return;
   }
   card.setAttribute('tabindex', '-1');
+  card.setAttribute('data-landed', ''); // its ring shows after a click too: the browser's :focus-visible does not (A4)
   card.scrollIntoView({ block: 'center' });
   card.focus({ preventScroll: true }); // the card itself, never its Allow
   landedCardId = cardId;
@@ -6750,6 +6772,7 @@ function landFocusOf(): (() => void) | null {
       const card = document.querySelector<HTMLElement>(`#pinned [data-card-id="${CSS.escape(id)}"]`);
       if (!card) return;
       card.setAttribute('tabindex', '-1');
+      card.setAttribute('data-landed', '');
       card.focus({ preventScroll: true });
     });
 }
@@ -6772,7 +6795,6 @@ export function windowRaised(d: unknown): void {
 let mainSwin: SessionGate | null = null;
 let mainCardPressed = false;
 let mainTyping = false;
-let lastStackCount = -1;
 function showMainStrip(s: GuiShow): void {
   const next: SessionSwap = { hsid: s.hsid, openedAt: s.openedAt, mark: { openedByApp: true, appWindowApprove: s.appWindowApprove }, appIdentifier: s.app.identifier, showWait: s.showWait };
   if (mainSwin) {
@@ -6873,7 +6895,7 @@ function pressDecision(kind: PressKind, e: Event): boolean {
 }
 
 export function main(raw?: string): void {
-  const take =(globalThis as { gnomonTakeLaunch?: () => string }).gnomonTakeLaunch;
+  const take = (globalThis as { gnomonTakeLaunch?: () => string }).gnomonTakeLaunch;
   const frag = parseLaunchFragment(raw ?? (take ? take() : ''));
   // #gui-prefs: the first frame comes from the same-origin cache (read at start, not at import), else the OS colour
   // scheme; the kernel's values replace it in attach, before the held shell is shown (static/boot.js data-boot)

@@ -1,29 +1,12 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 /**
  * #gui small session window, the pure rules (design 4b; screen F; the R1 and R3 rules of the Aegis re-check) with a fake
  * clock. The DOM is in session-window-dom.test.ts. Real pointer durations and double clicks are in the manual checks.
  */
 import { describe, expect, it } from 'vitest';
-import {
-  APP_OPENED_CARD_LINE,
-  askAllowed,
-  cardActions,
-  cardNoteShown,
-  clickCounts,
-  DEFAULT_SHOW_WAIT_MS,
-  epochOfPerf,
-  inUse,
-  openedByAppOf,
-  openMainCounts,
-  planShow,
-  readSessionRecord,
-  SESSION_RECORD_KEY,
-  SessionPressGate,
-  sessionRecordFor,
-  sessionShortcutOf,
-  showWaitOf,
-  type UseFacts,
-  type WindowAsk,
-} from '../src/core/session-window.js';
+import { APP_OPENED_CARD_LINE, AnswersInFlight, DEFAULT_SHOW_WAIT_MS, SESSION_RECORD_KEY, SessionPressGate, askAllowed, cardActions, cardNoteShown, clickCounts, epochOfPerf, inUse, landingHolds, openMainCounts, openedByAppOf, pendingLabelOf, planShow, readSessionRecord, sessionRecordFor, sessionShortcutOf, showWaitOf, staleChannelAllowed, type UseFacts, type WindowAsk } from '../src/core/session-window.js';
 import { parseLaunchFragment } from '../src/core/launch.js';
 import { parseGuiShow, showAnswer } from '../src/core/session-show.js';
 import { RaiseGuard } from '../src/core/session-window.js';
@@ -412,5 +395,57 @@ describe('the main window clock: a performance.now() stamp read against Date.now
   });
   it('a stamp that never happened stays at the far past', () => {
     expect(epochOfPerf(-Infinity, 1_000_000, 5_000)).toBe(-Infinity);
+  });
+});
+
+describe('F12: the pending count over the pinned cards is the small window\'s (a person with no app sees the plain label)', () => {
+  it('the main window says "Pending in this session" whatever the count; the small window adds the count from two cards', () => {
+    expect(pendingLabelOf(1, false)).toBe('Pending in this session');
+    expect(pendingLabelOf(2, false)).toBe('Pending in this session');
+    expect(pendingLabelOf(3, false)).toBe('Pending in this session');
+    expect(pendingLabelOf(1, true)).toBe('Pending in this session');
+    expect(pendingLabelOf(2, true)).toBe('Pending in this session · 2');
+  });
+});
+
+describe('F7: the stale-tab channel is not the small window’s (the wrapper’s web views share it)', () => {
+  it('the main window may use it; the session window may not', () => {
+    expect(staleChannelAllowed(false)).toBe(true);
+    expect(staleChannelAllowed(true)).toBe(false);
+  });
+});
+
+describe('F13 (A2): a card landing stops when the person types after the press, not where the focus is', () => {
+  it('lands while the focused session is still the one landed on and nothing was typed since the press (the composer may have the focus)', () => {
+    expect(landingHolds('hsid:v1:A', 'hsid:v1:A', false)).toBe(true);
+  });
+  it('stops when another session is shown, or when the person typed since the press', () => {
+    expect(landingHolds('hsid:v1:B', 'hsid:v1:A', false)).toBe(false);
+    expect(landingHolds('hsid:v1:A', 'hsid:v1:A', true)).toBe(false);
+  });
+});
+
+describe('F4 (W4): a card being answered is in use while any of its answers is out, and each answer settles on its own', () => {
+  it('two answers in flight: the first to settle does not clear the second', () => {
+    const f = new AnswersInFlight();
+    expect(f.begin()).toBe(true);
+    expect(f.begin()).toBe(true);
+    expect(f.end()).toBe(true);
+    expect(f.end()).toBe(false);
+    expect(f.busy).toBe(false);
+  });
+  it('a settle with none out stays at none (no negative count)', () => {
+    const f = new AnswersInFlight();
+    expect(f.end()).toBe(false);
+    expect(f.begin()).toBe(true);
+    expect(f.end()).toBe(false);
+  });
+  it('decide() marks its own answer (an Enter in a question goes through decide too), and the page clears the mark when the answer settles', () => {
+    const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'ui', 'app.ts'), 'utf8');
+    const body = src.slice(src.indexOf('async function decide('), src.indexOf('\n}\n', src.indexOf('async function decide(')));
+    expect(body).toContain('markAnswering(answersOut.begin())');
+    expect(body).toMatch(/\} finally \{\s*markAnswering\(answersOut\.end\(\)\);/);
+    const click = src.slice(src.indexOf("if (b && e.isTrusted) {"), src.indexOf("if (b && e.isTrusted) {") + 400);
+    expect(click).not.toContain('mainCardPressed = true');
   });
 });

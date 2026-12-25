@@ -11,6 +11,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { PassThrough } from 'node:stream';
+import { APP_CLIENT_DESCRIPTOR, validateAppLastPairing, validateAppsBusy, validateAppsNotice, validateAppsSettings } from '@a-company/gnomon-contracts';
 import { AppClient, encodeRequest, parseFromGnomon, type AppFromGnomon } from '../../gnomon-app/src/index.js';
 import { runIdentityCommand } from '../src/cli/identity-cli.js';
 import { serveWrapperChannel } from '../src/cli/launch-tty.js';
@@ -141,10 +142,13 @@ export class Page {
     return this.call('log.append', { kind, payload });
   }
 
-  /** status.apps, as this page sees it. */
+  /** status.apps, as this page sees it. Every reading is held to the contract, so no test can pass on a status it breaks. */
   async apps(): Promise<Json> {
     const s = await this.call('status');
-    return s.result.apps as Json;
+    const apps = s.result.apps as Json;
+    const broken = statusProblems(apps);
+    if (broken.length > 0) throw new Error(`status.apps breaks its contract: ${broken.join('; ')}`);
+    return apps;
   }
 
   note(method: string, match: (p: Json) => boolean = () => true): Json | undefined {
@@ -154,6 +158,24 @@ export class Page {
   close(): void {
     this.ws.end();
   }
+}
+
+/** What of a real status.apps does not match the client API descriptor (APP_CLIENT_DESCRIPTOR.status) and its checks. */
+function statusProblems(a: Json): string[] {
+  const d = APP_CLIENT_DESCRIPTOR.status;
+  const keys = (at: string, x: Json, allowed: readonly string[], optional: readonly string[]): string[] => [
+    ...Object.keys(x).filter((k) => !allowed.includes(k)).map((k) => `${at}.${k} is not in the contract`),
+    ...allowed.filter((k) => !optional.includes(k) && !(k in x)).map((k) => `${at}.${k} is missing`),
+  ];
+  return [
+    ...keys('apps', a, ['available', 'pairing', 'apps', 'settings', 'busy', 'notice', 'lastPairing'], ['busy', 'notice', 'lastPairing']),
+    ...(a.pairing === null ? [] : keys('pairing', a.pairing, d.pairing.keys, d.pairing.optional)),
+    ...(a.apps as Json[]).flatMap((x, i) => keys(`apps[${i}]`, x, d.apps.keys, d.apps.optional)),
+    ...validateAppsSettings(a.settings).map((e) => `settings${e}`),
+    ...('busy' in a ? validateAppsBusy(a.busy) : []),
+    ...('notice' in a ? validateAppsNotice(a.notice) : []),
+    ...('lastPairing' in a ? validateAppLastPairing(a.lastPairing) : []),
+  ];
 }
 
 /** The detail object a card's block carries (a root card's rows node), or undefined. */

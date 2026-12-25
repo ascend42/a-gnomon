@@ -6,7 +6,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { installPressGate, mountSessionGate, openingLine, type SessionGate, type SessionSwap } from '../src/ui/session-window.js';
+import { installPressGate, markHeld, mountSessionGate, openingLine, type SessionGate, type SessionSwap } from '../src/ui/session-window.js';
 import { vi as _vi } from 'vitest';
 import { DEFAULT_SHOW_WAIT_MS } from '../src/core/session-window.js';
 
@@ -251,15 +251,16 @@ describe('the page parts: one document with the strip, Stop, the composer and a 
     expect(parts.stopped).toBe(0);
   });
 
-  it('a double click acts on neither click when the first was the wake, and the second never acts on a live window', () => {
+  it('a double click acts on neither click when the first was the wake (the second comes inside the double-click time)', () => {
     press(parts.deny, 1); // the wake
-    t += DEFAULT_SHOW_WAIT_MS;
-    vi.advanceTimersByTime(DEFAULT_SHOW_WAIT_MS);
+    t += 100;
     const second = dispatch(parts.deny, new FakeEvent('pointerdown', { detail: 2 }));
     expect(second.propagationStopped).toBe(true);
     press(parts.deny, 1);
-    expect(parts.stopped).toBe(100);
-    press(parts.deny, 2);
+    expect(parts.stopped).toBe(0);
+    vi.advanceTimersByTime(DEFAULT_SHOW_WAIT_MS);
+    t += DEFAULT_SHOW_WAIT_MS;
+    press(parts.deny, 1);
     expect(parts.stopped).toBe(100);
   });
 
@@ -518,5 +519,206 @@ describe('the source of the gate', () => {
     const src = readFileSync(new URL('../src/ui/session-window.ts', import.meta.url), 'utf8');
     expect(src).not.toMatch(/innerHTML|insertAdjacentHTML|outerHTML/);
     expect(src).not.toMatch(/'settings\.set'|'pair\.open'|'revoke'/);
+  });
+});
+
+describe('press gate: F3 (a held press and its click), F4 (a card being answered), F5 (a reconnect), F9 (held marks), F10 (typing), F11 (a double click)', () => {
+  let t = 0;
+  let deny: FakeNode;
+  let stopped: number;
+  let shell: FakeNode;
+  let doc: FakeNode;
+  let composer: FakeNode;
+  let gate: SessionGate;
+  const now = (): number => t;
+  const OTHER_SESSION = 'hsid:v1:01ARZ3NDEKTSV4RRFFQ69G5FAW';
+
+  function build(): void {
+    doc = new FakeNode('document');
+    shell = new FakeNode('div');
+    shell.setAttribute('id', 'gnomon');
+    doc.append(shell);
+    (doc as unknown as { body: FakeNode; hasFocus: () => boolean; activeElement: FakeNode }).body = shell;
+    (doc as unknown as { hasFocus: () => boolean }).hasFocus = () => true;
+    (doc as unknown as { activeElement: FakeNode }).activeElement = shell;
+    const strip = new FakeNode('button');
+    const stripTitle = new FakeNode('span');
+    const stripMeta = new FakeNode('span');
+    strip.append(stripTitle, stripMeta);
+    const stop = new FakeNode('button');
+    composer = new FakeNode('textarea');
+    const say = new FakeNode('p');
+    const card = new FakeNode('section');
+    deny = new FakeNode('button');
+    deny.setAttribute('data-decision', 'deny');
+    card.append(deny);
+    shell.append(strip, stop, composer, card, say);
+    stopped = 0;
+    gate = mountSessionGate({
+      doc: doc as unknown as Document,
+      shell: shell as unknown as HTMLElement,
+      strip: strip as unknown as HTMLButtonElement,
+      stripTitle: stripTitle as unknown as HTMLElement,
+      stripMeta: stripMeta as unknown as HTMLElement,
+      stop: stop as unknown as HTMLElement,
+      composer: composer as unknown as HTMLTextAreaElement,
+      say: say as unknown as HTMLElement,
+      now,
+      titleOf: () => 'Checkout rounding',
+      first: FIRST,
+      connected: true,
+    });
+    installPressGate(doc as unknown as Document, (k, e) => gate.decide(k, e));
+    deny.addEventListener('click', () => (stopped += 1));
+  }
+
+  /** a pointer's press: its pointerdown (the event returned), the pointer-up, and mouse up for a mouse */
+  const pointer = (id: number, type: 'mouse' | 'touch', detail = 1): FakeEvent => dispatch(deny, new FakeEvent('pointerdown', { detail, pointerId: id, pointerType: type } as unknown as Partial<FakeEvent>));
+  const up = (id: number, type: 'mouse' | 'touch'): void => {
+    dispatch(deny, new FakeEvent('pointerup', { pointerId: id, pointerType: type } as unknown as Partial<FakeEvent>));
+    if (type === 'mouse') dispatch(deny, new FakeEvent('mouseup', { detail: 1 }));
+  };
+  const click = (detail: number): FakeEvent => dispatch(deny, new FakeEvent('click', { detail }));
+  const key = (k: string): void => {
+    dispatch(deny, new FakeEvent('keydown', { key: k }));
+  };
+  /** wakes the window with a press on Deny, then waits past the show wait: the next press counts */
+  const wakeAndWait = (): void => {
+    pointer(1, 'mouse');
+    up(1, 'mouse');
+    click(1);
+    t += 600;
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    t = 10_000;
+    build();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('F3: a mouse press refused for the wake, then a key down before the release: its click does not act', () => {
+    pointer(1, 'mouse');
+    key('Shift');
+    up(1, 'mouse');
+    expect(click(1).propagationStopped).toBe(true);
+    expect(stopped).toBe(0);
+  });
+
+  it('F3: a refused press, then a key held and released, then the click: still refused', () => {
+    pointer(1, 'mouse');
+    key('Control');
+    key('Control');
+    up(1, 'mouse');
+    expect(click(1).propagationStopped).toBe(true);
+    expect(stopped).toBe(0);
+  });
+
+  it('F3: a refused touch, then its click: refused; the next counted touch clicks normally', () => {
+    pointer(2, 'touch');
+    up(2, 'touch');
+    expect(click(1).propagationStopped).toBe(true);
+    expect(stopped).toBe(0);
+    t += 600;
+    expect(pointer(3, 'touch').propagationStopped).toBe(false);
+    up(3, 'touch');
+    expect(click(1).propagationStopped).toBe(false);
+    expect(stopped).toBe(1);
+  });
+
+  it('F3: a second pointer down while a first is refused: neither press acts', () => {
+    pointer(2, 'touch');
+    up(2, 'touch');
+    pointer(3, 'touch');
+    up(3, 'touch');
+    expect(click(1).propagationStopped).toBe(true);
+    expect(stopped).toBe(0);
+  });
+
+  it('F3: a keyboard activation (no pointer, detail 0) is judged by the window, not by a held press before it', () => {
+    pointer(1, 'mouse');
+    up(1, 'mouse');
+    t += 600;
+    key('Enter');
+    expect(click(0).propagationStopped).toBe(false);
+    expect(stopped).toBe(1);
+  });
+
+  it('F4: a press on a card key is not in use by itself; a card being answered is, and only until its request settles', () => {
+    (doc as unknown as { hasFocus: () => boolean }).hasFocus = () => false;
+    wakeAndWait();
+    expect(pointer(1, 'mouse').propagationStopped).toBe(false);
+    up(1, 'mouse');
+    click(1);
+    expect(stopped).toBe(1);
+    expect(gate.planShow(OTHER_SESSION)).toEqual({ answer: 'shown', swap: true });
+    gate.answering(true);
+    expect(gate.planShow(OTHER_SESSION)).toEqual({ answer: 'in-use', swap: false });
+    gate.answering(false);
+    expect(gate.planShow(OTHER_SESSION)).toEqual({ answer: 'shown', swap: true });
+  });
+
+  it('F5: a reconnect drops the approving mark: the kernel unbound the window, so no key may approve there', () => {
+    gate.swapped({ ...FIRST, mark: { openedByApp: true, appWindowApprove: true } }, false);
+    expect(gate.mark).toEqual({ openedByApp: true, appWindowApprove: true });
+    gate.setConnected(false);
+    gate.setConnected(true);
+    expect(gate.mark).toEqual({ openedByApp: true, appWindowApprove: false });
+  });
+
+  it('F10: text the page itself dispatches into the composer is not typing: a window with no focus stays out of use', () => {
+    (doc as unknown as { hasFocus: () => boolean }).hasFocus = () => false;
+    const fake = new FakeEvent('input');
+    dispatch(composer, fake);
+    expect(gate.planShow(OTHER_SESSION)).toEqual({ answer: 'shown', swap: true });
+    dispatch(composer, Object.assign(new FakeEvent('input'), { isTrusted: true }) as unknown as FakeEvent);
+    expect(gate.planShow(OTHER_SESSION)).toEqual({ answer: 'in-use', swap: false });
+  });
+
+  it('F11: a double click is refused only inside the double-click time of the press that woke the window; on a live window a second click on a decision key is still refused (one approval), and text is not', () => {
+    pointer(1, 'mouse');
+    up(1, 'mouse');
+    t += 100;
+    expect(pointer(1, 'mouse', 2).propagationStopped).toBe(true); // the second click of the waking double click
+    t += 600;
+    expect(pointer(1, 'mouse', 2).propagationStopped).toBe(true); // a second click on the Deny key does not decide twice
+    up(1, 'mouse');
+    expect(click(2).propagationStopped).toBe(true);
+    expect(stopped).toBe(0);
+    // a second click on the composer (word selection) counts on the live window
+    const text = dispatch(composer, new FakeEvent('pointerdown', { detail: 2, pointerId: 1, pointerType: 'mouse' } as unknown as Partial<FakeEvent>));
+    expect(text.propagationStopped).toBe(false);
+  });
+
+  it('W1: a keyboard activation (no count, detail 0) does not release a refused mouse press: its release still does not act', () => {
+    pointer(1, 'mouse'); // the wake, refused
+    click(0); // Space on the strip, with the strip focused
+    up(1, 'mouse');
+    expect(click(1).propagationStopped).toBe(true);
+    expect(stopped).toBe(0);
+  });
+
+  it('W4: a refused touch that is cancelled (pointercancel) does not hold the next real tap', () => {
+    pointer(2, 'touch');
+    dispatch(deny, new FakeEvent('pointercancel', { pointerId: 2, pointerType: 'touch' } as unknown as Partial<FakeEvent>));
+    t += 600;
+    pointer(3, 'touch');
+    up(3, 'touch');
+    expect(click(1).propagationStopped).toBe(false);
+    expect(stopped).toBe(1);
+  });
+
+  it('F9: a held mark gives back the aria-disabled it had before (a key that is disabled for its own reason keeps it)', () => {
+    const k = new FakeNode('button');
+    k.setAttribute('aria-disabled', 'true');
+    markHeld(k as unknown as HTMLElement, true);
+    markHeld(k as unknown as HTMLElement, false);
+    expect(k.getAttribute('aria-disabled')).toBe('true');
+    const plain = new FakeNode('button');
+    markHeld(plain as unknown as HTMLElement, true);
+    markHeld(plain as unknown as HTMLElement, false);
+    expect(plain.getAttribute('aria-disabled')).toBeNull();
   });
 });

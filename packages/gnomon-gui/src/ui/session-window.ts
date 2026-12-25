@@ -32,17 +32,28 @@ import {
  */
 export const HELD_KEYS = ['#pinned', '#stack'].flatMap((zone) => [`${zone} [data-decision]`, `${zone} [data-always-fold]`, `${zone} [data-reset-review]`, `${zone} [data-file-review]`]).join(', ');
 const HELD_COMPOSER_KEYS = '#composer-send, #composer-tall';
+/** the keys that decide, answer or reveal a card: a double click never decides twice */
+const DECISION_ZONES = ['[data-decision]', '[data-always-fold]', '[data-reset-review]', '[data-file-review]'] as const;
 
-/** M3: a key that is held (its own aria-disabled and data-sw-held) or released (only the marks this page set are removed). */
+/**
+ * M3: a key that is held (aria-disabled and data-sw-held) or released. Release gives back the aria-disabled the key had
+ * before it was held (data-sw-prev, F9): a key disabled for its own reason (an incomplete answer, a busy key) keeps it.
+ */
 export function markHeld(el: HTMLElement, held: boolean): void {
   if (held) {
+    if (!el.hasAttribute('data-sw-held')) el.setAttribute('data-sw-prev', el.getAttribute('aria-disabled') ?? NO_PREV);
     el.setAttribute('aria-disabled', 'true');
     el.setAttribute('data-sw-held', '');
   } else if (el.hasAttribute('data-sw-held')) {
-    el.removeAttribute('aria-disabled');
+    const prev = el.getAttribute('data-sw-prev') ?? NO_PREV;
+    if (prev === NO_PREV) el.removeAttribute('aria-disabled');
+    else el.setAttribute('aria-disabled', prev);
     el.removeAttribute('data-sw-held');
+    el.removeAttribute('data-sw-prev');
   }
 }
+/** The data-sw-prev value of a key that had no aria-disabled before it was held. */
+const NO_PREV = 'none';
 
 /** Local HH:MM for "opened it at". */
 export function clockText(ms: number): string {
@@ -86,11 +97,14 @@ export function pressCountOf(e: PointerEvent): number {
 
 /**
  * The page's one press gate, in the capture phase on the document. `decide` says whether an event counts; a refused
- * event is stopped before any control sees it. A pointer press that is refused takes its mouse and click events with it
- * (they follow the pointerdown until the next press), so a held press that is refused never acts on release.
+ * event is stopped before any control sees it. A pointer press that is refused takes its mouse, pointer-up and click
+ * events with it, until its click: a key, another press or a finger in between does not release it (F3). Only the click
+ * that ends the refused press, or a counted mouse press (one mouse, one press at a time), clears it. A click with no
+ * pointer (a keyboard activation, detail 0) is judged by `decide` as before.
  */
 export function installPressGate(doc: Document, decide: (kind: PressKind, e: Event) => boolean): void {
-  let swallowing = false;
+  // the pointers refused at their press and not yet clicked (a touch can have one per finger, a mouse one at most)
+  const refused = new Set<number>();
   const stop = (e: Event): void => {
     e.stopPropagation();
     e.preventDefault();
@@ -98,21 +112,40 @@ export function installPressGate(doc: Document, decide: (kind: PressKind, e: Eve
   doc.addEventListener(
     'pointerdown',
     (e) => {
-      swallowing = !decide('pointerdown', e);
-      if (swallowing) stop(e);
+      const pe = e as PointerEvent;
+      const id = pe.pointerId ?? 0;
+      if (decide('pointerdown', e)) {
+        if (pe.pointerType === 'mouse') refused.clear();
+        refused.delete(id);
+        return;
+      }
+      refused.add(id);
+      stop(e);
     },
     { capture: true },
   );
-  for (const type of ['mousedown', 'mouseup', 'pointerup']) {
+  doc.addEventListener(
+    'pointerup',
+    (e) => {
+      if (refused.has((e as PointerEvent).pointerId ?? 0)) stop(e);
+    },
+    { capture: true },
+  );
+  // W4: a press the browser cancels (a touch that scrolls away) has no click: its refusal ends with it
+  doc.addEventListener('pointercancel', (e) => void refused.delete((e as PointerEvent).pointerId ?? 0), { capture: true });
+  for (const type of ['mousedown', 'mouseup']) {
     doc.addEventListener(type, (e) => {
-      if (swallowing) stop(e);
+      if (refused.size > 0) stop(e);
     }, { capture: true });
   }
   doc.addEventListener(
     'click',
     (e) => {
-      const held = swallowing;
-      swallowing = false;
+      // a click with a count is the end of a pointer press: refused when any press before it was refused (fail closed)
+      const detail = (e as MouseEvent).detail ?? 0;
+      const held = refused.size > 0 && detail > 0;
+      // W1: only a click that counts as a pointer click ends the refused presses (a keyboard activation has no press)
+      if (detail > 0) refused.clear();
       if (held || !decide('click', e)) stop(e);
     },
     { capture: true },
@@ -120,7 +153,6 @@ export function installPressGate(doc: Document, decide: (kind: PressKind, e: Eve
   doc.addEventListener(
     'keydown',
     (e) => {
-      swallowing = false;
       if (!decide('key', e)) stop(e);
     },
     { capture: true },
@@ -174,8 +206,8 @@ export interface SessionGate {
   marked(next: SessionSwap): void;
   /** the page's answer to a show for `target` (the use facts are the window's own) */
   planShow(target: string): ShowPlan;
-  /** the cards now pending in the window: a card being answered is in use until the list changes */
-  cardsNow(count: number): void;
+  /** a card's answer is being sent (on) or has settled (off): a card being answered is in use until then (F4) */
+  answering(on: boolean): void;
   /** the gate is passed (the main window's strip after the first press that counts): its edge is cancelled, its marks and the composer's are let go, and its own listeners are removed */
   release(): void;
   /** the spoken line of the current show */
@@ -198,8 +230,10 @@ export function mountSessionGate(o: SessionGateOptions): SessionGate {
   let edge: ReturnType<typeof setTimeout> | null = null;
   let typing = false;
   let openSpace = false;
+  // a card being answered: set only while its request is out (answering), cleared when it settles (F4)
   let pressed = false;
-  let cardCount = 0;
+  // when the press that woke the window was counted (F11: only its own double click is refused)
+  let wokeAt = -Infinity;
   let spoken = '';
 
   const now = (): number => o.now();
@@ -236,14 +270,18 @@ export function mountSessionGate(o: SessionGateOptions): SessionGate {
   // a press that reaches the window: the first wakes it (refused), a press inside the wait is refused, then it counts
   const press = (detail: number): boolean => {
     if (!connected) return false;
-    if (detail >= 2) return false; // the second click of a double click never counts
     const t = now();
+    // the second click of the double click that woke the window never counts; a later double click on the live window does
+    if (detail >= 2 && t - wokeAt < DOUBLE_CLICK_MS) return false;
     if (t < quietUntil) {
       paint();
       return false;
     }
     const out = gate.press(t);
-    if (out === 'wake') scheduleEdge();
+    if (out === 'wake') {
+      wokeAt = t;
+      scheduleEdge();
+    }
     paint();
     return out === 'count';
   };
@@ -289,9 +327,9 @@ export function mountSessionGate(o: SessionGateOptions): SessionGate {
       const detail = pressCountOf(e as PointerEvent);
       // Open in Gnomon: the first press works, once per double click (its request needs only the connection)
       if (target?.closest?.('[data-open-main]')) return openMainCounts(detail, connected);
-      const counted = press(detail);
-      if (counted && target?.closest?.('[data-decision]')) pressed = true;
-      return counted;
+      // F11: a second click of a double click on a decision key is refused (one answer); text and the rest count
+      if (detail >= 2 && DECISION_ZONES.some((z) => target?.closest?.(z))) return false;
+      return press(detail);
     }
     // a click: a pointer click was decided at its pointerdown; a keyboard activation (detail 0) acts only when live
     const detail = (e as MouseEvent).detail ?? 0;
@@ -304,9 +342,7 @@ export function mountSessionGate(o: SessionGateOptions): SessionGate {
       press(1);
       return false;
     }
-    const ok = live();
-    if (ok && target?.closest?.('[data-decision]')) pressed = true;
-    return ok;
+    return live();
   };
 
   const announce = (): void => {
@@ -316,8 +352,9 @@ export function mountSessionGate(o: SessionGateOptions): SessionGate {
 
   // typing and focus: the in-use facts of a show (a window the person is in, a draft, typing, a card being answered)
   const listeners = new AbortController();
-  o.composer.addEventListener('input', () => {
-    typing = true;
+  // F10: only what the person typed counts; text the page itself dispatches into the composer is not typing
+  o.composer.addEventListener('input', (e) => {
+    if (e.isTrusted) typing = true;
   }, { signal: listeners.signal });
   o.composer.addEventListener('blur', () => {
     typing = false;
@@ -345,10 +382,12 @@ export function mountSessionGate(o: SessionGateOptions): SessionGate {
     paint,
     setConnected(v: boolean) {
       if (v && !connected) {
-        // a reconnect holds the window again: the person has to press once more
+        // a reconnect holds the window again: the person has to press once more. The kernel unbound the window from its
+        // app, so from this reconnect approving here is off until a show says otherwise (F5). While the link was down the
+        // approving keys stayed, held (paint), and they go here
         gate = new SessionPressGate('held', now(), session.showWait);
         quietUntil = 0;
-        pressed = false;
+        session = { ...session, mark: { ...session.mark, appWindowApprove: false } };
       }
       connected = v;
       scheduleEdge();
@@ -362,7 +401,6 @@ export function mountSessionGate(o: SessionGateOptions): SessionGate {
       session = next;
       gate = new SessionPressGate('held', now(), next.showWait);
       quietUntil = 0;
-      pressed = false;
       announce();
       scheduleEdge();
       paint();
@@ -388,9 +426,8 @@ export function mountSessionGate(o: SessionGateOptions): SessionGate {
     planShow(target: string): ShowPlan {
       return planShow(session.hsid, target, useFacts(), session.appIdentifier === null);
     },
-    cardsNow(count: number) {
-      if (count !== cardCount) pressed = false;
-      cardCount = count;
+    answering(on: boolean) {
+      pressed = on;
     },
     release() {
       if (edge !== null) clearTimeout(edge);

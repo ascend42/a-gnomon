@@ -8,7 +8,7 @@
  * a change that widens needs Gnomon's own window, clearing included.
  */
 import { describe, expect, it } from 'vitest';
-import { APP_SETTINGS, appSettingNoWider, type AppSettingRow } from '@a-company/gnomon-contracts';
+import { APP_SETTINGS, appSettingNoWider, type AppSettingRow, validateAppsSettings } from '@a-company/gnomon-contracts';
 import { AppSettingsBook, narrowestOf, pairLifeUntil, type AppSettingScope } from '../src/kernel/apps/settings.js';
 import { KEY_K, KEY_OTHER, KERNEL, T0, TEAM, IDENT, row } from './app-link-fixtures.js';
 
@@ -531,5 +531,33 @@ describe('off for all means all: a narrowing at scope all clears the wider app a
     const p = b.plan({ scope: ALL, base: 1, set: { sessionsMax: 1000 } }, { by, widenAllowed: true });
     if (!p.ok || !p.changed) throw new Error('not planned');
     expect(p.cleared).toEqual([]);
+  });
+});
+
+describe('scopes() is status.apps.settings: what the page shows as the value in force', () => {
+  it('carries each scope\'s trusted values, and its caps only when it has any; it passes the contract; the answer is a copy', () => {
+    const b = book();
+    expect(b.scopes()).toEqual([]);
+    b.fold(setting(1, ALL, { pace: 1000 }, { rev: 1 }));
+    b.fold(setting(2, APP, { names: ['project', 'title'] }, { rev: 1 }));
+    b.fold(setting(3, APP, { names: ['title'] }, { kernel: false })); // another key only narrows: a cap, never a value
+    const got = b.scopes();
+    expect(got).toEqual([
+      { scope: ALL, rev: 1, values: { pace: 1000 } },
+      { scope: APP, rev: 1, values: { names: ['project', 'title'] }, caps: { names: ['title'] } },
+    ]);
+    expect(validateAppsSettings(got)).toEqual([]);
+    (got[1]!.values.names as string[]).length = 0;
+    got[0]!.values.pace = 1;
+    expect(b.scopes()[1]!.values).toEqual({ names: ['project', 'title'] });
+    expect(b.effective({}).pace).toBe(1000);
+  });
+
+  it('a scope whose values were all put back keeps its rev and says so with empty values', () => {
+    const b = book();
+    b.fold(setting(1, ALL, { pace: 1000 }, { rev: 1 }));
+    b.fold(setting(2, ALL, {}, { rev: 2 }));
+    expect(b.scopes()).toEqual([{ scope: ALL, rev: 2, values: {} }]);
+    expect(validateAppsSettings(b.scopes())).toEqual([]);
   });
 });

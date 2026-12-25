@@ -278,9 +278,13 @@ export class AppSettingsBook {
     return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copyValue(x)]));
   }
 
-  /** The stored scopes for status.settings: every scope with its rev (the descriptor's keys are scope and rev). */
+  /**
+   * The stored scopes for status.apps.settings (validateAppsSettings): every scope with its rev, its trusted values and, when
+   * it has any, its caps. The page has no other source for the value in force. Copies: a reader cannot change the book.
+   */
   scopes(): AppsSettingsStatusRow[] {
-    return [...this.#stored.values()].map((s) => ({ scope: { ...s.scope }, rev: s.rev }));
+    const copyOf = (v: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copyValue(x)]));
+    return [...this.#stored.values()].map((s) => ({ scope: { ...s.scope }, rev: s.rev, values: copyOf(s.values), ...(Object.keys(s.caps).length > 0 ? { caps: copyOf(s.caps) } : {}) }));
   }
 
   /** The scope's value if its own (trusted) value were absent: the default at scope all, else the global result. */
