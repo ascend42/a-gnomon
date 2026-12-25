@@ -157,7 +157,7 @@ describe('8.0:loops descriptor and the one clientApiId move', () => {
   });
   it('clientApiId moved once to the pinned value, and the pin file agrees', () => {
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
-    expect(CLIENT_API_ID).toBe('sha256:75b36d1447c19bd23c355c6d8ba9af6f47debe0a596913bfa877b33e95372959');
+    expect(CLIENT_API_ID).toBe('sha256:35716875337c5a1f23135d6d7041351e2e493732d7ed3cbb270dac1bce56de0d');
     const pin = JSON.parse(readFileSync(fileURLToPath(new URL('../schemas/client-api.ids.json', import.meta.url)), 'utf8')) as { clientApiId: string };
     expect(pin.clientApiId).toBe(CLIENT_API_ID);
   });

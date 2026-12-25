@@ -1552,7 +1552,8 @@
       "scope",
       "rev",
       "values",
-      "by"
+      "by",
+      "caps"
     ],
     "request.app.pair": [
       "op",
@@ -1566,7 +1567,8 @@
     "request.app.settings": [
       "scope",
       "base",
-      "set"
+      "set",
+      "keepWider"
     ],
     "request.app.window": [
       "op",

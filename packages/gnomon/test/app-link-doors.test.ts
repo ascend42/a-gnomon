@@ -128,3 +128,12 @@ describe('8.4:app-link: the kernel\'s protocol.ts holds the contract\'s method n
     expect(APP_PROTOCOL_NAME_PATTERN.test(kernelProtocol.APP_RPC_TAG)).toBe(true);
   });
 });
+
+describe('8.4:app-link: the contract\'s settings classes are the kernel\'s APP_SETTING_CLASS, key for key', () => {
+  it('every settings key has the same class in the contracts and in kernel/apps/settings.ts', async () => {
+    const { APP_SETTING_CLASS } = await import('../src/kernel/apps/settings.js');
+    const { appSettingClassOf, APP_SETTING_KEYS } = await import('@a-company/gnomon-contracts');
+    expect(Object.keys(APP_SETTING_CLASS).sort()).toEqual([...APP_SETTING_KEYS].sort());
+    for (const k of APP_SETTING_KEYS) expect(appSettingClassOf(k), k).toBe(APP_SETTING_CLASS[k]);
+  });
+});

@@ -160,7 +160,7 @@ gates:
     check: 'release: the caller is the lease''s holder, or a human on a gui or device credential (request.lease.release); enforce: a human on a gui or device credential (request.lease.enforce) for a path lease; a known resource lease is enforced at grant only when its holder is not tainted'
     prizes: []
   app-paired:
-    description: 'Gnomon app link (#app-link, spec §3.11, TD-2026-12-25-833): a paired local app (first: a-space) may see the live sessions only with this gate. NOT YET SERVED: reserved with the 8.4:app-link contract move; the kernel builds it with the app grant and the channel (kernel/apps/, no route), and the step 3 wiring serves it.'
+    description: 'Gnomon app link (#app-link, spec §3.11, TD-2026-12-25-833): a paired local app may see the live sessions only with this gate. NOT YET SERVED: reserved with the 8.4:app-link contract move; the kernel builds it with the app grant and the channel (kernel/apps/, no route), and the step 3 wiring serves it.'
     type: capability
     location: packages/gnomon/src/kernel/apps/ (not yet built; the shapes are in packages/gnomon-contracts/src/app.ts)
     check: 'a root-signed, unrevoked, unexpired grant.app row for the app (a kernel key, a good root signature, the current logId); both handshake signatures good; checks A and B agree with the grant''s binding; the channel is open'

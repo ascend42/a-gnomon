@@ -161,7 +161,7 @@ components:
     app-link-contract: >-
       8.4:app-link (TD-2026-12-25-833, spec §3.11; the arc's ONE clientApiId move, contracts first:
       sha256:ce3c510fc82db2b28c0af83b722954e1c7fac529bc763be4addf8236a0b36179 ->
-      sha256:75b36d1447c19bd23c355c6d8ba9af6f47debe0a596913bfa877b33e95372959; kitId and modAbiId
+      sha256:35716875337c5a1f23135d6d7041351e2e493732d7ed3cbb270dac1bce56de0d; kitId and modAbiId
       unchanged; the protocol's APP_API_ID sha256:30bc6a866e056599f8084496c6136fba3676fd4af90c1c6d8dffdbf3efca05eb
       is pinned in schemas/app-api.ids.json and is not a clientApiId input). The paired-app rows and
       asks (app.ts; event.ts TABLE spreads), card kind app-pair (hand-only), principal kind app, id
@@ -1197,7 +1197,12 @@ components:
       (APP_REQUEST_METHODS, APP_NOTIFICATION_METHODS, APP_RPC_ERROR_CODE; kernel/apps/protocol.ts
       holds the same lists, tested in packages/gnomon/test/app-link-doors.test.ts). Session agent
       is open for readers (known claude and local, at most 32). status.apps.settings entries
-      (validateAppsSettings: values and caps checked on the settings table). gui.show's params
+      (validateAppsSettings: values and caps checked on the settings table). The app.settings row may carry
+      optional caps (the same check; untrusted narrowing values carried forward, never the scope's own);
+      request.app.settings may carry keepWider: true, only at scope all (absent is the default). The ask
+      has no answer shape, so no list of cleared scopes is published.
+      Every APP_SETTINGS row has a class (access | choice | global; appSettingClassOf, the descriptor's
+      settings.classes), equal to kernel/apps/settings.ts APP_SETTING_CLASS (tested in the kernel). gui.show's params
       (validateGuiShow): they inform the page; the kernel enforces the mark. On an encrypted
       not-paired the app keeps its key and id until the person reconnects. No node:crypto here (ids.ts). Nothing here serves a request;
       the gates ^app-paired, ^app-scope and ^app-window are not yet served.

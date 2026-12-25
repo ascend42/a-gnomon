@@ -19,6 +19,7 @@ import {
   APP_REFUSAL_CODES,
   APP_SETTINGS,
   APP_SETTING_KEYS,
+  appSettingClassOf,
   APP_CLIENT_DESCRIPTOR,
   APP_VIEW_LIMITS,
   validateAppView,
@@ -130,8 +131,8 @@ const withField = (kind: string, patch: Record<string, unknown>) => ({ ...GOOD[k
 const withGrant = (patch: Record<string, unknown>) => ({ ...GOOD['grant.app'], grant: { ...GOOD_GRANT, ...patch } });
 
 describe('8.4:app-link: the pins and the one move', () => {
-  it('pins: clientApiId moved to sha256:75b36d14…; kitId and modAbiId did not; the ids file agrees; apps are reserved', () => {
-    expect(CLIENT_API_ID).toBe('sha256:75b36d1447c19bd23c355c6d8ba9af6f47debe0a596913bfa877b33e95372959');
+  it('pins: clientApiId moved to sha256:35716875…; kitId and modAbiId did not; the ids file agrees; apps are reserved', () => {
+    expect(CLIENT_API_ID).toBe('sha256:35716875337c5a1f23135d6d7041351e2e493732d7ed3cbb270dac1bce56de0d');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(MOD_ABI_ID).toBe('sha256:fb9bd26ac5577300dee3d6dc9c3dbe1e5927eca0655e976d7f4f372c273d3f66');
@@ -700,5 +701,67 @@ describe('8.4:app-link: request.app.window says everything the page answers', ()
     bad('request.app.window', { op: 'open-main', showId: SHOW_ID });
     bad('request.app.window', { op: 'open-main' });
     bad('request.app.window', { op: 'shown', showId: SHOW_ID });
+  });
+});
+
+describe('8.4:app-link: the row\'s caps and keepWider (the books builder\'s shapes)', () => {
+  const REPO_KEY = `sha256:${'b'.repeat(64)}`;
+  const rowAll = { scope: { kind: 'all' }, rev: 3, values: { connect: 'on' }, by: PRINCIPAL };
+  it('app.settings: caps is optional; when present it is the settings table\'s keys and domains, never empty or null', () => {
+    ok('app.settings', rowAll);
+    ok('app.settings', { ...rowAll, caps: { connect: 'off', pace: 1000 } });
+    ok('app.settings', { scope: { kind: 'repo', repoKey: REPO_KEY }, rev: 1, values: {}, by: PRINCIPAL, caps: { endedKeep: 0 } });
+    bad('app.settings', { ...rowAll, caps: {} });
+    bad('app.settings', { ...rowAll, caps: null });
+    bad('app.settings', { ...rowAll, caps: { connect: null } });
+    bad('app.settings', { ...rowAll, caps: { pace: 5 } }); // below the domain
+    bad('app.settings', { ...rowAll, caps: { keepRunning: 'on', unknownKey: 1 } });
+    bad('app.settings', { scope: { kind: 'repo', repoKey: REPO_KEY }, rev: 1, values: {}, by: PRINCIPAL, caps: { keepRunning: 'on' } }); // global only
+  });
+  it('request.app.settings: keepWider is only true, and only at scope all; absent is the default', () => {
+    ok('request.app.settings', { scope: { kind: 'all' }, base: 1, set: { connect: 'off' } });
+    ok('request.app.settings', { scope: { kind: 'all' }, base: 1, set: { connect: 'off' }, keepWider: true });
+    bad('request.app.settings', { scope: { kind: 'all' }, base: 1, set: { connect: 'off' }, keepWider: false });
+    bad('request.app.settings', { scope: { kind: 'all' }, base: 1, set: { connect: 'off' }, keepWider: 'yes' });
+    bad('request.app.settings', { scope: { kind: 'app', teamId: TEAM, identifier: 'com.example.app' }, base: 1, set: { connect: 'off' }, keepWider: true });
+    bad('request.app.settings', { scope: { kind: 'repo', repoKey: REPO_KEY }, base: 1, set: { endedKeep: 0 }, keepWider: true });
+  });
+  it('the descriptor states caps, keepWider, and that the ask has no answer shape', () => {
+    expect(APP_CLIENT_DESCRIPTOR.settings.rowCaps).toMatchObject({ key: 'caps', optional: true });
+    expect(APP_CLIENT_DESCRIPTOR.settings.rowCaps.meaning).toMatch(/never the scope/);
+    expect(APP_CLIENT_DESCRIPTOR.settings.keepWider).toMatchObject({ key: 'keepWider', value: true, scope: 'all' });
+    expect(APP_CLIENT_DESCRIPTOR.settings.answer).toMatch(/no answer shape/);
+    expect(APP_CLIENT_DESCRIPTOR.optionalKeys['app.settings']).toEqual(['caps']);
+    expect(APP_CLIENT_DESCRIPTOR.optionalKeys['request.app.settings']).toEqual(['keepWider']);
+  });
+});
+
+describe('8.4:app-link: every settings row has a class, and the class agrees with its scopes', () => {
+  const EXPECTED: Record<string, string> = {
+    connect: 'access', repoShown: 'access', names: 'access', loopSessions: 'access', removedSessions: 'access', appShow: 'access',
+    appWindowApprove: 'access', showKeyboard: 'access', endedKeep: 'access', sessionsMax: 'access', showRate: 'access', pairLife: 'access',
+    showWindow: 'choice', pace: 'choice', showWait: 'choice',
+    pairWindow: 'global', pairTries: 'global', appsMax: 'global', connsPerApp: 'global', signinTime: 'global', keepRunning: 'global',
+    devBuilds: 'global', recordShow: 'global', recordConnections: 'global',
+  };
+  it('each row carries exactly the class of the kernel table, and the lookup returns it', () => {
+    expect(Object.keys(EXPECTED).sort()).toEqual([...APP_SETTING_KEYS].sort());
+    for (const row of APP_SETTINGS) expect(row.class, row.key).toBe(EXPECTED[row.key]);
+    for (const k of Object.keys(EXPECTED)) expect(appSettingClassOf(k), k).toBe(EXPECTED[k]);
+    expect(appSettingClassOf('nope')).toBeUndefined();
+  });
+  it('a global row has only scope all; an access or choice row includes all', () => {
+    for (const row of APP_SETTINGS) {
+      if (row.class === 'global') expect([...row.scopes], row.key).toEqual(['all']);
+      else expect(row.scopes, row.key).toContain('all');
+    }
+  });
+  it('the descriptor publishes the classes with one line each, and keepWider refers to class access', () => {
+    expect(APP_CLIENT_DESCRIPTOR.settings.classes.values).toEqual(['access', 'choice', 'global']);
+    expect(APP_CLIENT_DESCRIPTOR.settings.classes.meaning.access).toMatch(/narrower of app and repo/);
+    expect(APP_CLIENT_DESCRIPTOR.settings.classes.meaning.choice).toMatch(/most specific/);
+    expect(APP_CLIENT_DESCRIPTOR.settings.classes.meaning.global).toMatch(/one scope/);
+    expect(APP_CLIENT_DESCRIPTOR.settings.keepWider.default).toMatch(/class is access/);
+    expect(APP_CLIENT_DESCRIPTOR.settings.rows.find((r) => r.key === 'pace')).toMatchObject({ class: 'choice' });
   });
 });

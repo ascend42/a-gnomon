@@ -100,9 +100,12 @@ export const APP_FRAME = Object.freeze({
  * number, `order` for an enum (narrowest first), `subset` for the names set, `lifetime` for a pairing's length.
  */
 export type AppScopeKind = (typeof APP_SCOPE_KINDS)[number];
+/** A setting's class: access (narrower of app and repo, each falling back to global), choice (most specific wins), global (one scope). */
+export type AppSettingClass = 'access' | 'choice' | 'global';
 export type AppSettingRow =
   | {
       key: string;
+      class: AppSettingClass;
       type: 'enum';
       scopes: readonly AppScopeKind[];
       default: string;
@@ -113,6 +116,7 @@ export type AppSettingRow =
     }
   | {
       key: string;
+      class: AppSettingClass;
       type: 'int';
       scopes: readonly AppScopeKind[];
       default: number;
@@ -127,12 +131,14 @@ export type AppSettingRow =
     }
   | {
       key: string;
+      class: AppSettingClass;
       type: 'names';
       scopes: readonly AppScopeKind[];
       default: readonly string[];
     }
   | {
       key: string;
+      class: AppSettingClass;
       type: 'lifetime';
       scopes: readonly AppScopeKind[];
       default: 'until-disconnected';
@@ -148,30 +154,30 @@ const ALL_REPO: readonly AppScopeKind[] = ['all', 'repo'];
  * `order` runs narrowest first, so `recordShow` lists `on` first (logging on is narrower).
  */
 export const APP_SETTINGS: readonly AppSettingRow[] = Object.freeze([
-  { key: 'connect', type: 'enum', scopes: ALL_APP, default: 'on', order: ['off', 'on'], normal: ['on', 'off'], warned: [] },
-  { key: 'repoShown', type: 'enum', scopes: ALL_REPO, default: 'on', order: ['off', 'on'], normal: ['on', 'off'], warned: [] },
-  { key: 'names', type: 'names', scopes: ALL_APP_REPO, default: ['branch', 'project', 'title'] },
-  { key: 'loopSessions', type: 'enum', scopes: ALL_REPO, default: 'off', order: ['off', 'on'], normal: ['on', 'off'], warned: [] },
-  { key: 'removedSessions', type: 'enum', scopes: ALL_APP, default: 'off', order: ['off', 'on'], normal: ['on', 'off'], warned: [] },
-  { key: 'appShow', type: 'enum', scopes: ALL_APP, default: 'on', order: ['off', 'on'], normal: ['on', 'off'], warned: [] },
-  { key: 'showWindow', type: 'enum', scopes: ALL_APP, default: 'small', order: ['small', 'main'], normal: ['small'], warned: ['main'] },
-  { key: 'showKeyboard', type: 'enum', scopes: ALL_APP, default: 'off', order: ['off', 'on'], normal: ['off'], warned: ['on'] },
-  { key: 'appWindowApprove', type: 'enum', scopes: ALL_APP, default: 'off', order: ['off', 'on'], normal: ['off'], warned: ['on'] },
-  { key: 'showWait', type: 'int', scopes: ALL, default: 500, unit: 'ms', narrower: 'high', normalMin: 500, normalMax: 3000, warnedMin: 200, warnedMax: null },
-  { key: 'showRate', type: 'int', scopes: ALL_APP, default: 6, unit: 'count', narrower: 'low', normalMin: 1, normalMax: 30, warnedMin: null, warnedMax: 600 },
-  { key: 'endedKeep', type: 'int', scopes: ALL_APP_REPO, default: 60, unit: 'min', narrower: 'low', normalMin: 0, normalMax: 24 * 60, warnedMin: null, warnedMax: 7 * 24 * 60 },
-  { key: 'pace', type: 'int', scopes: ALL_APP, default: 250, unit: 'ms', narrower: 'high', normalMin: 100, normalMax: 5000, warnedMin: 16, warnedMax: null },
-  { key: 'sessionsMax', type: 'int', scopes: ALL_APP, default: 256, unit: 'count', narrower: 'low', normalMin: 16, normalMax: 1024, warnedMin: null, warnedMax: 4096 },
-  { key: 'pairLife', type: 'lifetime', scopes: ALL_APP, default: 'until-disconnected' },
-  { key: 'pairWindow', type: 'int', scopes: ALL, default: 2, unit: 'min', narrower: 'low', normalMin: 1, normalMax: 10, warnedMin: null, warnedMax: 60 },
-  { key: 'pairTries', type: 'int', scopes: ALL, default: 5, unit: 'count', narrower: 'low', normalMin: 1, normalMax: 10, warnedMin: null, warnedMax: null },
-  { key: 'appsMax', type: 'int', scopes: ALL, default: 8, unit: 'count', narrower: 'low', normalMin: 1, normalMax: 32, warnedMin: null, warnedMax: 256 },
-  { key: 'connsPerApp', type: 'int', scopes: ALL, default: 2, unit: 'count', narrower: 'low', normalMin: 1, normalMax: 8, warnedMin: null, warnedMax: 64 },
-  { key: 'signinTime', type: 'int', scopes: ALL, default: 5, unit: 's', narrower: 'low', normalMin: 2, normalMax: 30, warnedMin: null, warnedMax: 120 },
-  { key: 'keepRunning', type: 'enum', scopes: ALL, default: 'off', order: ['off', 'on'], normal: ['on', 'off'], warned: [] },
-  { key: 'devBuilds', type: 'enum', scopes: ALL, default: 'off', order: ['off', 'on'], normal: ['off'], warned: ['on'] },
-  { key: 'recordShow', type: 'enum', scopes: ALL, default: 'on', order: ['on', 'off'], normal: ['on'], warned: ['off'] },
-  { key: 'recordConnections', type: 'enum', scopes: ALL, default: 'on', order: ['on', 'off'], normal: ['on'], warned: ['off'] },
+  { key: 'connect', class: 'access', type: 'enum', scopes: ALL_APP, default: 'on', order: ['off', 'on'], normal: ['on', 'off'], warned: [] },
+  { key: 'repoShown', class: 'access', type: 'enum', scopes: ALL_REPO, default: 'on', order: ['off', 'on'], normal: ['on', 'off'], warned: [] },
+  { key: 'names', class: 'access', type: 'names', scopes: ALL_APP_REPO, default: ['branch', 'project', 'title'] },
+  { key: 'loopSessions', class: 'access', type: 'enum', scopes: ALL_REPO, default: 'off', order: ['off', 'on'], normal: ['on', 'off'], warned: [] },
+  { key: 'removedSessions', class: 'access', type: 'enum', scopes: ALL_APP, default: 'off', order: ['off', 'on'], normal: ['on', 'off'], warned: [] },
+  { key: 'appShow', class: 'access', type: 'enum', scopes: ALL_APP, default: 'on', order: ['off', 'on'], normal: ['on', 'off'], warned: [] },
+  { key: 'showWindow', class: 'choice', type: 'enum', scopes: ALL_APP, default: 'small', order: ['small', 'main'], normal: ['small'], warned: ['main'] },
+  { key: 'showKeyboard', class: 'access', type: 'enum', scopes: ALL_APP, default: 'off', order: ['off', 'on'], normal: ['off'], warned: ['on'] },
+  { key: 'appWindowApprove', class: 'access', type: 'enum', scopes: ALL_APP, default: 'off', order: ['off', 'on'], normal: ['off'], warned: ['on'] },
+  { key: 'showWait', class: 'choice', type: 'int', scopes: ALL, default: 500, unit: 'ms', narrower: 'high', normalMin: 500, normalMax: 3000, warnedMin: 200, warnedMax: null },
+  { key: 'showRate', class: 'access', type: 'int', scopes: ALL_APP, default: 6, unit: 'count', narrower: 'low', normalMin: 1, normalMax: 30, warnedMin: null, warnedMax: 600 },
+  { key: 'endedKeep', class: 'access', type: 'int', scopes: ALL_APP_REPO, default: 60, unit: 'min', narrower: 'low', normalMin: 0, normalMax: 24 * 60, warnedMin: null, warnedMax: 7 * 24 * 60 },
+  { key: 'pace', class: 'choice', type: 'int', scopes: ALL_APP, default: 250, unit: 'ms', narrower: 'high', normalMin: 100, normalMax: 5000, warnedMin: 16, warnedMax: null },
+  { key: 'sessionsMax', class: 'access', type: 'int', scopes: ALL_APP, default: 256, unit: 'count', narrower: 'low', normalMin: 16, normalMax: 1024, warnedMin: null, warnedMax: 4096 },
+  { key: 'pairLife', class: 'access', type: 'lifetime', scopes: ALL_APP, default: 'until-disconnected' },
+  { key: 'pairWindow', class: 'global', type: 'int', scopes: ALL, default: 2, unit: 'min', narrower: 'low', normalMin: 1, normalMax: 10, warnedMin: null, warnedMax: 60 },
+  { key: 'pairTries', class: 'global', type: 'int', scopes: ALL, default: 5, unit: 'count', narrower: 'low', normalMin: 1, normalMax: 10, warnedMin: null, warnedMax: null },
+  { key: 'appsMax', class: 'global', type: 'int', scopes: ALL, default: 8, unit: 'count', narrower: 'low', normalMin: 1, normalMax: 32, warnedMin: null, warnedMax: 256 },
+  { key: 'connsPerApp', class: 'global', type: 'int', scopes: ALL, default: 2, unit: 'count', narrower: 'low', normalMin: 1, normalMax: 8, warnedMin: null, warnedMax: 64 },
+  { key: 'signinTime', class: 'global', type: 'int', scopes: ALL, default: 5, unit: 's', narrower: 'low', normalMin: 2, normalMax: 30, warnedMin: null, warnedMax: 120 },
+  { key: 'keepRunning', class: 'global', type: 'enum', scopes: ALL, default: 'off', order: ['off', 'on'], normal: ['on', 'off'], warned: [] },
+  { key: 'devBuilds', class: 'global', type: 'enum', scopes: ALL, default: 'off', order: ['off', 'on'], normal: ['off'], warned: ['on'] },
+  { key: 'recordShow', class: 'global', type: 'enum', scopes: ALL, default: 'on', order: ['on', 'off'], normal: ['on'], warned: ['off'] },
+  { key: 'recordConnections', class: 'global', type: 'enum', scopes: ALL, default: 'on', order: ['on', 'off'], normal: ['on'], warned: ['off'] },
 ]);
 
 /** The setting keys, and the keys each scope may store (section 3's Global, App and Repo columns). */
@@ -182,6 +188,16 @@ export function appSettingKeysFor(scope: AppScopeKind): readonly string[] {
 export function appSettingRow(key: string): AppSettingRow | undefined {
   return APP_SETTINGS.find((s) => s.key === key);
 }
+/** A setting's class (access, choice or global), or undefined for a key the table does not have. */
+export function appSettingClassOf(key: string): AppSettingClass | undefined {
+  return appSettingRow(key)?.class;
+}
+/** What each class means (the descriptor publishes the same text). */
+export const APP_SETTING_CLASS_MEANING = Object.freeze({
+  access: 'the narrower of app and repo, each falling back to the shared (global) value',
+  choice: 'the most specific value wins (repo, then app, then global)',
+  global: 'one scope only (all); no app or repo value',
+});
 
 /** pairLife's closed values: whole days from 1 to APP_PAIR_DAYS_MAX, then until-disconnected, then never (narrowest first). */
 /** pairLife's values besides whole days: until-disconnected is the only one (no `never`: it meant the same; grant.until is a date or null). */
@@ -525,15 +541,17 @@ export const APP_KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Ob
   'app.connected': Object.freeze(['appId', 'cdhash', 'version']),
   'app.refused': Object.freeze(['appId', 'why']),
   'app.shown': Object.freeze(['appId', 'hsid']),
-  'app.settings': Object.freeze(['scope', 'rev', 'values', 'by']),
+  'app.settings': Object.freeze(['scope', 'rev', 'values', 'by', 'caps']),
   'request.app.pair': Object.freeze(['op', 'names', 'show', 'until']),
   'request.app.revoke': Object.freeze(['appId']),
-  'request.app.settings': Object.freeze(['scope', 'base', 'set']),
+  'request.app.settings': Object.freeze(['scope', 'base', 'set', 'keepWider']),
   'request.app.window': Object.freeze(['op', 'hsid', 'showId']),
 });
 export const APP_KIND_PAYLOAD_OPTIONAL: Readonly<Record<string, readonly string[]>> = Object.freeze({
   'app.connected': Object.freeze(['version']),
   'request.app.pair': Object.freeze(['names', 'show', 'until']),
+  'app.settings': Object.freeze(['caps']),
+  'request.app.settings': Object.freeze(['keepWider']),
   'request.app.window': Object.freeze(['showId']),
 });
 
@@ -683,6 +701,11 @@ export function checkAppKindPayload(c: Checker, kind: string, v: Record<string, 
       if ('rev' in v) c.int('rev', v.rev, 0);
       if ('values' in v && isScopeKind(v.scope)) checkAppSettingValues(c, 'values', v.scope.kind, v.values);
       if ('by' in v) c.str('by', v.by, ANY_PRINCIPAL_PATTERN, 'a principal id');
+      // caps: the untrusted narrowing values still in force, carried forward by a trusted row; never the scope's own values
+      if ('caps' in v) {
+        if (!isNonEmptyObject(v.caps)) c.fail('caps', 'is absent when there are no caps (never null or empty)');
+        else if (isScopeKind(v.scope)) checkAppSettingValues(c, 'caps', v.scope.kind, v.caps);
+      }
       return true;
     case 'request.app.pair':
       if ('op' in v) c.closedEnum('op', v.op, APP_PAIR_OPS);
@@ -701,6 +724,11 @@ export function checkAppKindPayload(c: Checker, kind: string, v: Record<string, 
       if ('scope' in v) checkAppScope(c, 'scope', v.scope);
       if ('base' in v) c.int('base', v.base, 0);
       if ('set' in v && isScopeKind(v.scope)) checkAppSetValues(c, 'set', v.scope.kind, v.set);
+      // keepWider: only true; absent is the default; only at scope all (a narrowing at all clears the wider app and repo values unless this is set)
+      if ('keepWider' in v) {
+        if (v.keepWider !== true) c.fail('keepWider', 'is true (absent is the default)');
+        else if (!(isScopeKind(v.scope) && v.scope.kind === 'all')) c.fail('keepWider', 'is only at scope all');
+      }
       return true;
     case 'request.app.window':
       if ('op' in v) c.closedEnum('op', v.op, APP_WINDOW_OPS);
@@ -842,6 +870,13 @@ export const APP_CLIENT_DESCRIPTOR = deepFreezeLocal({
     scopeKinds: [...APP_SCOPE_KINDS],
     rows: APP_SETTINGS.map((s) => ({ ...s, scopes: [...s.scopes] })),
     pairLife: { values: [...APP_PAIR_LIFE_VALUES], daysMax: APP_PAIR_DAYS_MAX },
+    // the row's optional caps: the same shape and check as status.apps.settings (settings-table keys and domains, never empty or null)
+    rowCaps: { key: 'caps', optional: true, check: 'checkAppSettingValues on the scope kind', meaning: 'untrusted narrowing values still in force, carried forward as caps by a trusted row; never the scope\'s own values' },
+    // request.app.settings' keepWider: only true; absent is the default; refused at any scope but all. It names the exceptions the default clears.
+    keepWider: { key: 'keepWider', value: true, scope: 'all', default: 'absent: a narrowing at scope all of a setting whose class is access also clears the app and repo values wider than the new shared value', effect: 'true keeps those exceptions', refusedAt: ['app', 'repo'], appliesTo: 'class access' },
+    classes: { values: ['access', 'choice', 'global'], meaning: { ...APP_SETTING_CLASS_MEANING } },
+    // request.app.settings has no answer shape in the contracts, so no list of cleared scopes is defined here
+    answer: 'none: request.app.settings is an ask with no answer shape in the contracts; the cleared scopes are not published',
   },
   refusals: { codes: { ...APP_REFUSAL_CODES }, reasons: [...APP_REFUSAL_REASONS] },
   notification: {
